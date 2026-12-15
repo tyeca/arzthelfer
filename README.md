@@ -31,8 +31,8 @@ curl POST /api/calls
 
 ## Что нужно
 
-- VPS с Ubuntu 22.04/24.04 (хватит 1 vCPU / 1 GB RAM), открытые порты 80 и 443.
-- Домен: поддомен, например `calls.ваш-домен.de`, с A-записью на IP VPS.
+- VPS с Linux и Docker (хватит 1 vCPU / 1 GB RAM). Подойдёт и сервер, где уже работает nginx с другими сайтами.
+- Домен: поддомен с A-записью на IP VPS (у вас `call.tyeca.dev`).
 - Аккаунт Twilio (**платный**, см. ниже) и ваш немецкий мобильный.
 - Аккаунт OpenAI с пополненным балансом.
 
@@ -59,7 +59,7 @@ curl POST /api/calls
 2. **Project ID:** Settings → Project → General → `proj_…` → в `OPENAI_PROJECT_ID`.
 3. **API key:** создайте ключ **внутри этого проекта** (Settings → Project → API keys) → в `OPENAI_API_KEY`. Ключ из другого проекта не сможет принять звонок.
 4. **Webhook:** Settings → Project → **Webhooks** → *Create*:
-   - URL: `https://calls.ваш-домен.de/webhooks/openai`
+   - URL: `https://call.tyeca.dev/webhooks/openai`
    - Событие: `realtime.call.incoming`
    - Сохраните и скопируйте **Signing secret** (`whsec_…`) → в `OPENAI_WEBHOOK_SECRET`. Его показывают один раз.
 5. Проверьте, что на балансе есть деньги (Settings → Billing).
@@ -68,31 +68,92 @@ SIP-адрес `sip-eu.api.openai.com` нужен для обработки в �
 
 ## Шаг 3. Деплой на VPS
 
-```bash
-# 1. Docker (официальный скрипт)
-curl -fsSL https://get.docker.com | sudo sh
-sudo usermod -aG docker $USER   # перелогиньтесь после этого
+Есть два варианта. Выберите один.
 
-# 2. Код
-git clone https://github.com/tyeca/arzthelfer.git
+- **Вариант А: на сервере уже есть nginx** (сайты, панель вроде HestiaCP/VestaCP, почта). Порты 80/443 заняты, поэтому сервис слушает только `127.0.0.1:8090`, а nginx проксирует на него поддомен. Существующие сайты не затрагиваются. **Это ваш случай с `call.tyeca.dev`.**
+- **Вариант Б: чистый VPS.** Traefik сам занимает 80/443 и выпускает сертификат.
+
+### Общая часть
+
+```bash
+# Docker (если ещё нет): docker --version
+curl -fsSL https://get.docker.com | sudo sh
+
+# Код
+cd /opt
+sudo git clone https://github.com/tyeca/arzthelfer.git
 cd arzthelfer
 
-# 3. Настройки
-cp .env.example .env
+# Настройки
+sudo cp .env.example .env
 openssl rand -hex 32            # результат вставьте в ADMIN_TOKEN
-nano .env                       # заполните все значения
-
-# 4. Запуск (Traefik сам получит HTTPS-сертификат Let's Encrypt)
-docker compose -f deploy/docker-compose.yml --env-file .env up -d --build
-
-# 5. Проверка
-curl https://calls.ваш-домен.de/healthz      # должно вернуть: ok
-docker compose -f deploy/docker-compose.yml logs -f api
+sudo nano .env                  # заполните все значения
+sudo chmod 600 .env
 ```
 
-Если `healthz` не отвечает, проверьте A-запись домена (`dig calls.ваш-домен.de`), открыты ли порты 80/443 в файрволе VPS (`sudo ufw allow 80,443/tcp`), и логи Traefik: `docker compose -f deploy/docker-compose.yml logs traefik`.
+В `.env` для варианта А: `PUBLIC_BASE_URL=https://call.tyeca.dev`. Переменные `DOMAIN` и `ACME_EMAIL` нужны только варианту Б.
 
-Обновление после новых коммитов: `git pull && docker compose -f deploy/docker-compose.yml --env-file .env up -d --build`.
+### Вариант А: рядом с существующим nginx
+
+**1. Запустите сервис** (он будет доступен только с самого сервера):
+
+```bash
+cd /opt/arzthelfer
+sudo docker compose -f deploy/docker-compose.nginx.yml --env-file .env up -d --build
+curl http://127.0.0.1:8090/healthz      # должно вернуть: ok
+```
+
+Порт 8090 у вас свободен. Если когда-нибудь займёте его, задайте другой в `.env` через `API_HOST_PORT=…` и поменяйте `8090` в конфиге nginx.
+
+**2. Узнайте, на каком IP nginx слушает порт 80.** У вас это `89.127.192.199` (видно в выводе `ss`). Блок для поддомена должен слушать тот же адрес: если написать просто `listen 80`, nginx будет отдавать на этот IP чужие блоки, и certbot не пройдёт проверку.
+
+**3. HTTP-блок для выпуска сертификата.** Поддомен в панели не добавляйте, чтобы панель и наш конфиг не конфликтовали.
+
+```bash
+sudo mkdir -p /var/www/letsencrypt
+sudo sed 's/LISTEN_IP/89.127.192.199/' deploy/nginx/call.tyeca.dev.http.conf \
+  | sudo tee /etc/nginx/conf.d/call.tyeca.dev.conf >/dev/null
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+Если `nginx -t` ругается, ничего не перезагружается и сайты продолжают работать. Пришлите вывод.
+Если в `/etc/nginx/nginx.conf` нет строки `include /etc/nginx/conf.d/*.conf;` (проверка: `grep -n "conf.d" /etc/nginx/nginx.conf`), положите файл туда, куда подключаются остальные конфиги (`grep -n include /etc/nginx/nginx.conf`).
+
+**4. Сертификат Let's Encrypt через certbot** (webroot, конфиги nginx certbot не трогает):
+
+```bash
+sudo apt update && sudo apt install -y certbot
+sudo certbot certonly --webroot -w /var/www/letsencrypt -d call.tyeca.dev \
+  --deploy-hook "systemctl reload nginx"
+```
+
+Продление дальше происходит автоматически (systemd-таймер certbot), после продления nginx перезагружается.
+
+**5. Полный HTTPS-конфиг:**
+
+```bash
+sudo sed 's/LISTEN_IP/89.127.192.199/' deploy/nginx/call.tyeca.dev.conf \
+  | sudo tee /etc/nginx/conf.d/call.tyeca.dev.conf >/dev/null
+sudo nginx -t && sudo systemctl reload nginx
+curl https://call.tyeca.dev/healthz      # должно вернуть: ok
+```
+
+Наружу открыты только `/healthz`, `/api/…` и `/webhooks/…`, всё остальное отдаёт 404. WebSocket через nginx не нужен: соединение с OpenAI сервис открывает сам, исходящее.
+
+Логи: `sudo docker compose -f deploy/docker-compose.nginx.yml logs -f api`.
+Обновление: `git pull && sudo docker compose -f deploy/docker-compose.nginx.yml --env-file .env up -d --build`.
+
+### Вариант Б: чистый VPS с Traefik
+
+```bash
+cd /opt/arzthelfer
+sudo docker compose -f deploy/docker-compose.yml --env-file .env up -d --build
+curl https://calls.ваш-домен.de/healthz      # должно вернуть: ok
+```
+
+Если `healthz` не отвечает, проверьте A-запись домена (`dig calls.ваш-домен.de`), открыты ли порты 80/443 (`sudo ufw allow 80,443/tcp`) и логи Traefik: `docker compose -f deploy/docker-compose.yml logs traefik`.
+
+> Ниже команды даны для варианта А (`deploy/docker-compose.nginx.yml`). Для варианта Б подставьте `deploy/docker-compose.yml`.
 
 ## Шаг 4. Тестовый звонок
 
@@ -101,7 +162,7 @@ docker compose -f deploy/docker-compose.yml logs -f api
 ```bash
 export TOKEN=ваш_ADMIN_TOKEN
 
-curl -s -X POST https://calls.ваш-домен.de/api/calls \
+curl -s -X POST https://call.tyeca.dev/api/calls \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -121,7 +182,7 @@ curl -s -X POST https://calls.ваш-домен.de/api/calls \
 Результат:
 
 ```bash
-curl -s https://calls.ваш-домен.de/api/calls/<id> -H "Authorization: Bearer $TOKEN"
+curl -s https://call.tyeca.dev/api/calls/<id> -H "Authorization: Bearer $TOKEN"
 ```
 
 ```json
@@ -140,7 +201,7 @@ curl -s https://calls.ваш-домен.de/api/calls/<id> -H "Authorization: Bea
 Все завершённые звонки также дописываются построчно в `/data/calls.jsonl` внутри контейнера:
 
 ```bash
-docker compose -f deploy/docker-compose.yml cp api:/data/calls.jsonl ./calls.jsonl
+sudo docker compose -f deploy/docker-compose.nginx.yml cp api:/data/calls.jsonl ./calls.jsonl
 ```
 
 Внимание: статус в `/api/calls/<id>` хранится в памяти и пропадает после перезапуска контейнера. Файл `calls.jsonl` сохраняется в volume.
@@ -170,9 +231,11 @@ docker compose -f deploy/docker-compose.yml cp api:/data/calls.jsonl ./calls.jso
 | Ошибка Twilio 13227 / 21215 | Германия не включена в Geo permissions |
 | Слышно «… is not available on trial accounts» | Аккаунт Twilio ещё в триале, нужен Upgrade |
 | Телефон звонит, после ответа тишина и сброс | В логах нет `call accepted`: проверьте вебхук OpenAI (URL, событие `realtime.call.incoming`, секрет) и что API-ключ из того же проекта. Также смотрите Twilio Console → Monitor → Call logs → SIP-ветку. Можно попробовать `TWILIO_SIP_EDGE=` (пусто) |
+| `https://call.tyeca.dev/healthz` даёт 502 | Контейнер не запущен или слушает другой порт: `curl http://127.0.0.1:8090/healthz` на сервере и логи api |
+| `healthz` открывает чужой сайт или certbot не проходит проверку | В `listen` блока стоит не тот IP: он должен совпадать с IP других сайтов на порту 80 |
 | В логах `bad signature` | `PUBLIC_BASE_URL` должен в точности совпадать с адресом, который знают Twilio и OpenAI (https, без слеша в конце); `OPENAI_WEBHOOK_SECRET` от того же вебхука |
 
-Логи: `docker compose -f deploy/docker-compose.yml logs -f api`. Там видно каждую реплику AI (`assistant said`), результат (`outcome saved`) и статусы Twilio.
+Логи: `sudo docker compose -f deploy/docker-compose.nginx.yml logs -f api`. Там видно каждую реплику AI (`assistant said`), результат (`outcome saved`) и статусы Twilio.
 Если задать `OPENAI_TRANSCRIPTION_MODEL` (например `gpt-transcribe`), в логе появится и расшифровка речи собеседника (`patient said`).
 
 ## Структура репозитория
@@ -192,7 +255,9 @@ internal/
     tenants/ patients/ tasks/ scenarios/   зарезервировано (этапы 3–5)
 deploy/
   Dockerfile.api
-  docker-compose.yml   Traefik (HTTPS) + api
+  docker-compose.yml        вариант Б: Traefik (HTTPS) + api
+  docker-compose.nginx.yml  вариант А: только api на 127.0.0.1:8090
+  nginx/                    конфиги nginx для call.tyeca.dev
 ```
 
 Локальная проверка: `go test ./...` (нужен Go 1.26).
