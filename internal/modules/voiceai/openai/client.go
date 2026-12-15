@@ -11,7 +11,8 @@ import (
 	"time"
 )
 
-const apiBase = "https://api.openai.com/v1"
+// apiBase is a variable so tests can point it at a local server.
+var apiBase = "https://api.openai.com/v1"
 
 type Client struct {
 	APIKey string
@@ -71,31 +72,62 @@ func (c *Client) Hangup(ctx context.Context, callID string) error {
 	return c.post(ctx, "/realtime/calls/"+url.PathEscape(callID)+"/hangup", nil)
 }
 
+// post sends a JSON POST. Transient failures (429, 5xx, network errors) are
+// retried a few times: accept/reject/hangup are safe to repeat ("first wins").
 func (c *Client) post(ctx context.Context, path string, payload any) error {
-	var body io.Reader
+	var raw []byte
 	if payload != nil {
 		b, err := json.Marshal(payload)
 		if err != nil {
 			return err
 		}
-		body = bytes.NewReader(b)
+		raw = b
+	}
+	backoff := []time.Duration{0, 400 * time.Millisecond, 1200 * time.Millisecond}
+	var lastErr error
+	for attempt, wait := range backoff {
+		if wait > 0 {
+			select {
+			case <-ctx.Done():
+				return fmt.Errorf("%w (last error: %v)", ctx.Err(), lastErr)
+			case <-time.After(wait):
+			}
+		}
+		retry, err := c.postOnce(ctx, path, raw)
+		if err == nil {
+			return nil
+		}
+		lastErr = fmt.Errorf("%w (attempt %d/%d)", err, attempt+1, len(backoff))
+		if !retry {
+			break
+		}
+	}
+	return lastErr
+}
+
+func (c *Client) postOnce(ctx context.Context, path string, raw []byte) (retry bool, err error) {
+	var body io.Reader
+	if raw != nil {
+		body = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiBase+path, body)
 	if err != nil {
-		return err
+		return false, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.APIKey)
-	if payload != nil {
+	if raw != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return fmt.Errorf("openai %s: %w", path, err)
+		return true, fmt.Errorf("openai %s: %w", path, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		return fmt.Errorf("openai %s: HTTP %d: %s", path, resp.StatusCode, b)
+		retry = resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
+		return retry, fmt.Errorf("openai %s: HTTP %d (x-request-id %s): %s",
+			path, resp.StatusCode, resp.Header.Get("x-request-id"), b)
 	}
-	return nil
+	return false, nil
 }

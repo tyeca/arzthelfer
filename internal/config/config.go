@@ -27,7 +27,7 @@ type Config struct {
 	OpenAIAPIKey        string
 	OpenAIProjectID     string // proj_...
 	OpenAIWebhookSecret string // whsec_...
-	OpenAISIPHost       string // sip-eu.api.openai.com
+	OpenAISIPHost       string // sip.api.openai.com (sip-eu.* needs EU data residency)
 	RealtimeModel       string
 	RealtimeVoice       string
 	TranscriptionModel  string // optional, empty = no patient-side transcript
@@ -50,11 +50,11 @@ func Load() (*Config, error) {
 		TwilioAccountSID:    os.Getenv("TWILIO_ACCOUNT_SID"),
 		TwilioAuthToken:     os.Getenv("TWILIO_AUTH_TOKEN"),
 		TwilioFromNumber:    os.Getenv("TWILIO_FROM_NUMBER"),
-		TwilioSIPEdge:       env("TWILIO_SIP_EDGE", "frankfurt"),
+		TwilioSIPEdge:       env("TWILIO_SIP_EDGE", ""),
 		OpenAIAPIKey:        os.Getenv("OPENAI_API_KEY"),
 		OpenAIProjectID:     os.Getenv("OPENAI_PROJECT_ID"),
 		OpenAIWebhookSecret: os.Getenv("OPENAI_WEBHOOK_SECRET"),
-		OpenAISIPHost:       env("OPENAI_SIP_HOST", "sip-eu.api.openai.com"),
+		OpenAISIPHost:       env("OPENAI_SIP_HOST", "sip.api.openai.com"),
 		RealtimeModel:       env("OPENAI_REALTIME_MODEL", "gpt-realtime-2.1"),
 		RealtimeVoice:       env("OPENAI_REALTIME_VOICE", "marin"),
 		TranscriptionModel:  os.Getenv("OPENAI_TRANSCRIPTION_MODEL"),

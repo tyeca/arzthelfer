@@ -13,7 +13,7 @@ curl POST /api/calls
   api (Go) ──── Twilio Calls API ────► телефон пациента (+49…)
         ▲                                   │ взяли трубку
         │                                   ▼
-        │                Twilio <Dial><Sip> ──► sip:proj_…@sip-eu.api.openai.com (TLS + SRTP)
+        │                Twilio <Dial><Sip> ──► sip:proj_…@sip.api.openai.com (TLS + SRTP)
         │                                   │
         │◄── webhook realtime.call.incoming ┘
         │
@@ -64,7 +64,7 @@ curl POST /api/calls
    - Сохраните и скопируйте **Signing secret** (`whsec_…`) → в `OPENAI_WEBHOOK_SECRET`. Его показывают один раз.
 5. Проверьте, что на балансе есть деньги (Settings → Billing).
 
-SIP-адрес `sip-eu.api.openai.com` нужен для обработки в Европе. Полный EU data residency у OpenAI оформляется отдельно через их отдел продаж. Для тестов на своих номерах это не нужно, а перед реальными пациентами нужно (см. раздел «Правовое»).
+По умолчанию используется SIP-адрес `sip.api.openai.com`. Европейский адрес `sip-eu.api.openai.com` работает только для проекта с включённым хранением данных в ЕС (EU data residency), которое оформляется через отдел продаж OpenAI. На нашем первом звонке с `sip-eu` без этого OpenAI ответил на принятие звонка `HTTP 503`, и собеседник слышал гудки (скорее всего, причина именно в этом). Для тестов на своих номерах EU не нужен, а перед реальными пациентами нужен (см. раздел «Правовое»).
 
 ## Шаг 3. Деплой на VPS
 
@@ -249,6 +249,7 @@ curl -s -X POST https://call.tyeca.dev/api/calls \
 | Телефон звонит, после ответа тишина и сброс | В логах нет `call accepted`: проверьте вебхук OpenAI (URL, событие `realtime.call.incoming`, секрет) и что API-ключ из того же проекта. Также смотрите Twilio Console → Monitor → Call logs → SIP-ветку. Можно попробовать `TWILIO_SIP_EDGE=` (пусто) |
 | `https://call.tyeca.dev/healthz` даёт 502 | Контейнер не запущен или слушает другой порт: `curl http://127.0.0.1:8090/healthz` на сервере и логи api |
 | `healthz` открывает чужой сайт или certbot не проходит проверку | В `listen` блока стоит не тот IP: он должен совпадать с IP других сайтов на порту 80 |
+| После ответа гудки, в логах `accept: HTTP 503` | `OPENAI_SIP_HOST=sip-eu…` без EU data residency у проекта (вероятная причина): поставьте `sip.api.openai.com`. Если 503 остаётся, проверьте баланс OpenAI и пришлите `x-request-id` из лога |
 | В логах `bad signature` | `PUBLIC_BASE_URL` должен в точности совпадать с адресом, который знают Twilio и OpenAI (https, без слеша в конце); `OPENAI_WEBHOOK_SECRET` от того же вебхука |
 
 Логи: `sudo docker compose -f deploy/docker-compose.nginx.yml logs -f api`. Там видно каждую реплику AI (`assistant said`), результат (`outcome saved`) и статусы Twilio.

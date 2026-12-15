@@ -211,6 +211,10 @@ func (s *Service) HandleOpenAIWebhook(webhookID string, ev openai.WebhookEvent) 
 	}
 	if err := s.openai.Accept(ctx, in.CallID, cfg); err != nil {
 		s.finish(ref, StatusFailed, &Result{Outcome: OutcomeFailed}, err.Error())
+		// Drop the SIP leg so the callee does not keep hearing ringback.
+		if rerr := s.openai.Reject(ctx, in.CallID, 603); rerr != nil {
+			s.log.Warn("reject after failed accept", "ref", ref, "err", rerr)
+		}
 		return err
 	}
 	s.store.Update(ref, func(c *Call) {
