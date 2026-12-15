@@ -1,0 +1,23 @@
+# Variant for a server that already runs nginx on 80/443 (e.g. a hosting panel).
+# No Traefik: the api listens only on 127.0.0.1:8090, nginx proxies call.tyeca.dev to it.
+# Run from the repo root:  docker compose -f deploy/docker-compose.nginx.yml --env-file .env up -d --build
+name: arzthelfer
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    restart: unless-stopped
+    env_file: ../.env
+    environment:
+      LISTEN_ADDR: ":8080"
+      RESULTS_FILE: /data/calls.jsonl
+    ports:
+      # Only reachable from the server itself, never from the internet directly.
+      - "127.0.0.1:${API_HOST_PORT:-8090}:8080"
+    volumes:
+      - calldata:/data
+
+volumes:
+  calldata:

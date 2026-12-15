@@ -1,0 +1,88 @@
+package calls
+
+import (
+	"errors"
+	"io"
+	"log/slog"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/tyeca/arzthelfer/internal/config"
+)
+
+func testService(t *testing.T) *Service {
+	t.Helper()
+	loc, _ := time.LoadLocation("Europe/Berlin")
+	store, err := NewStore(filepath.Join(t.TempDir(), "calls.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{
+		OpenAIProjectID: "proj_abc",
+		OpenAISIPHost:   "sip-eu.api.openai.com",
+		TwilioSIPEdge:   "frankfurt",
+		AllowedNumbers:  []string{"+491701234567"},
+		CallHourFrom:    8,
+		CallHourTo:      20,
+		Location:        loc,
+	}
+	return NewService(cfg, store, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+func TestValidate(t *testing.T) {
+	s := testService(t)
+	noon := time.Date(2026, 12, 15, 12, 0, 0, 0, s.cfg.Location)
+	ok := Request{To: "+491701234567", PatientName: "Max", PracticeName: "Praxis", AppointmentAt: noon.Add(24 * time.Hour)}
+
+	if err := s.validate(ok, noon); err != nil {
+		t.Fatalf("valid request rejected: %v", err)
+	}
+	cases := map[string]struct {
+		mut  func(r *Request)
+		now  time.Time
+		want error
+	}{
+		"austria":     {func(r *Request) { r.To = "+43123456789" }, noon, ErrNotGerman},
+		"national 0":  {func(r *Request) { r.To = "01701234567" }, noon, ErrNotGerman},
+		"not allowed": {func(r *Request) { r.To = "+491709999999" }, noon, ErrNotAllowed},
+		"no name":     {func(r *Request) { r.PatientName = " " }, noon, ErrInvalidRequest},
+		"night":       {func(r *Request) {}, noon.Add(10 * time.Hour), ErrOutsideHours},
+	}
+	for name, tc := range cases {
+		r := ok
+		tc.mut(&r)
+		if err := s.validate(r, tc.now); !errors.Is(err, tc.want) {
+			t.Errorf("%s: got %v, want %v", name, err, tc.want)
+		}
+	}
+}
+
+func TestSIPURI(t *testing.T) {
+	got := testService(t).sipURI("ref1")
+	want := "sip:proj_abc@sip-eu.api.openai.com;transport=tls;secure=true;edge=frankfurt?X-Call-Ref=ref1"
+	if got != want {
+		t.Fatalf("got %s", got)
+	}
+}
+
+func TestFinishKeepsAIOutcome(t *testing.T) {
+	s := testService(t)
+	s.store.Put(&Call{ID: "c1", Status: StatusInProgress, Result: &Result{Outcome: OutcomeConfirmed}})
+	s.finish("c1", StatusDone, &Result{Outcome: OutcomeNoResult}, "")
+	s.finish("c1", StatusFailed, &Result{Outcome: OutcomeFailed}, "late")
+
+	c, _ := s.store.Get("c1")
+	if c.Result.Outcome != OutcomeConfirmed || c.Status != StatusDone || c.Error != "" {
+		t.Fatalf("unexpected final state: %+v", c)
+	}
+}
+
+func TestPendingToolCall(t *testing.T) {
+	if !pendingToolCall([]byte(`{"response":{"output":[{"type":"function_call"}]}}`)) {
+		t.Fatal("expected tool call")
+	}
+	if pendingToolCall([]byte(`{"response":{"output":[{"type":"message"}]}}`)) {
+		t.Fatal("expected no tool call")
+	}
+}
