@@ -38,16 +38,22 @@ func TestValidate(t *testing.T) {
 	if err := s.validate(ok, noon); err != nil {
 		t.Fatalf("valid request rejected: %v", err)
 	}
+	msg := Request{To: "+491701234567", Scenario: ScenarioMessage, PatientName: "Hanna", Message: "Hallo"}
+	if err := s.validate(msg, noon); err != nil {
+		t.Fatalf("valid message request rejected: %v", err)
+	}
 	cases := map[string]struct {
 		mut  func(r *Request)
 		now  time.Time
 		want error
 	}{
-		"austria":     {func(r *Request) { r.To = "+43123456789" }, noon, ErrNotGerman},
-		"national 0":  {func(r *Request) { r.To = "01701234567" }, noon, ErrNotGerman},
-		"not allowed": {func(r *Request) { r.To = "+491709999999" }, noon, ErrNotAllowed},
-		"no name":     {func(r *Request) { r.PatientName = " " }, noon, ErrInvalidRequest},
-		"night":       {func(r *Request) {}, noon.Add(10 * time.Hour), ErrOutsideHours},
+		"austria":      {func(r *Request) { r.To = "+43123456789" }, noon, ErrNotGerman},
+		"national 0":   {func(r *Request) { r.To = "01701234567" }, noon, ErrNotGerman},
+		"not allowed":  {func(r *Request) { r.To = "+491709999999" }, noon, ErrNotAllowed},
+		"no name":      {func(r *Request) { r.PatientName = " " }, noon, ErrInvalidRequest},
+		"night":        {func(r *Request) {}, noon.Add(10 * time.Hour), ErrOutsideHours},
+		"bad scenario": {func(r *Request) { r.Scenario = "x" }, noon, ErrInvalidRequest},
+		"msg no text":  {func(r *Request) { r.Scenario = ScenarioMessage }, noon, ErrInvalidRequest},
 	}
 	for name, tc := range cases {
 		r := ok

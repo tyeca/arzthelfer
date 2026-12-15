@@ -28,3 +28,16 @@ func TestReminderInstructions(t *testing.T) {
 		}
 	}
 }
+
+func TestMessageInstructions(t *testing.T) {
+	r := Request{Scenario: ScenarioMessage, PatientName: "Hanna Bergen", Message: "Ihre Idee wird Wirklichkeit."}
+	s := instructionsFor(r, time.UTC, time.Now())
+	for _, want := range []string{"Arzthelfer AI", "Spreche ich mit Hanna Bergen?", "Ihre Idee wird Wirklichkeit.", outcomeToolName} {
+		if !strings.Contains(s, want) {
+			t.Errorf("instructions missing %q", want)
+		}
+	}
+	if strings.Contains(s, "Termin am") {
+		t.Error("message scenario must not mention an appointment")
+	}
+}

@@ -105,9 +105,9 @@ curl http://127.0.0.1:8090/healthz      # должно вернуть: ok
 
 Порт 8090 у вас свободен. Если когда-нибудь займёте его, задайте другой в `.env` через `API_HOST_PORT=…` и поменяйте `8090` в конфиге nginx.
 
-**2. Узнайте, на каком IP nginx слушает порт 80.** У вас это `89.127.192.199` (видно в выводе `ss`). Блок для поддомена должен слушать тот же адрес: если написать просто `listen 80`, nginx будет отдавать на этот IP чужие блоки, и certbot не пройдёт проверку.
+**2. Узнайте, на каком IP слушают сайты панели.** У вас это `89.127.192.199`: проверка `sudo grep -rh "listen" /etc/nginx/conf.d/domains/ | sort -u`. Блок для поддомена должен слушать тот же адрес и на 80, и на 443. Если написать просто `listen 80` или `listen 443`, nginx на этот IP будет отдавать блоки панели: откроется чужой сайт, и certbot не пройдёт проверку. Готовые конфиги из `deploy/nginx/` уже написаны так, IP подставляется командой `sed`.
 
-**3. HTTP-блок для выпуска сертификата.** Поддомен в панели не добавляйте, чтобы панель и наш конфиг не конфликтовали.
+**3. HTTP-блок для выпуска сертификата.** Поддомен в панели (HestiaCP: Web) не заводите. Если уже завели, удалите его там, иначе панель и наш конфиг будут конфликтовать за `server_name call.tyeca.dev`.
 
 ```bash
 sudo mkdir -p /var/www/letsencrypt
@@ -128,6 +128,8 @@ sudo certbot certonly --webroot -w /var/www/letsencrypt -d call.tyeca.dev \
 ```
 
 Продление дальше происходит автоматически (systemd-таймер certbot), после продления nginx перезагружается.
+
+Другой рабочий способ: `sudo apt install -y python3-certbot-nginx && sudo certbot --nginx -d call.tyeca.dev`. Тогда certbot сам допишет в `/etc/nginx/conf.d/call.tyeca.dev.conf` строки для SSL и редирект, и шаг 5 можно пропустить. Проверьте только, что certbot поставил `listen 89.127.192.199:443 ssl`, а не просто `listen 443 ssl`.
 
 **5. Полный HTTPS-конфиг:**
 
@@ -206,6 +208,19 @@ sudo docker compose -f deploy/docker-compose.nginx.yml cp api:/data/calls.jsonl 
 
 Внимание: статус в `/api/calls/<id>` хранится в памяти и пропадает после перезапуска контейнера. Файл `calls.jsonl` сохраняется в volume.
 
+### Сценарий «сообщение» (демо-звонок)
+
+Вместо напоминания AI может передать короткое личное сообщение. Он представляется виртуальным ассистентом Arzthelfer AI, уточняет имя собеседника и только после этого своими словами передаёт `message`. Поля `practice_name` и `appointment_at` для этого сценария не нужны.
+
+```bash
+curl -s -X POST https://call.tyeca.dev/api/calls \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"to":"+49170xxxxxxx","scenario":"message","patient_name":"Hanna Bergen",
+       "message":"Ihre Idee beginnt Wirklichkeit zu werden: Dies ist der erste echte Anruf Ihres KI-Telefonassistenten."}'
+```
+
+Результат будет `message_delivered`, `wrong_person` или `voicemail`.
+
 ### Возможные результаты (`outcome`)
 
 | Значение | Смысл |
@@ -218,6 +233,7 @@ sudo docker compose -f deploy/docker-compose.nginx.yml cp api:/data/calls.jsonl 
 | `wrong_person` | Ответил не пациент, детали не раскрывались |
 | `voicemail` | Автоответчик, сообщение не оставлено |
 | `other` | Другое, см. `summary` |
+| `message_delivered` | Сценарий «сообщение»: сообщение передано |
 | `no_answer` / `busy` / `failed` | Не дозвонились (ставит система) |
 | `no_result` | Разговор оборвался до результата (ставит система) |
 
