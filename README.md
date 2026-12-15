@@ -208,6 +208,19 @@ sudo docker compose -f deploy/docker-compose.nginx.yml cp api:/data/calls.jsonl 
 
 Внимание: статус в `/api/calls/<id>` хранится в памяти и пропадает после перезапуска контейнера. Файл `calls.jsonl` сохраняется в volume.
 
+### Сценарий «сообщение» (демо-звонок)
+
+Вместо напоминания AI может передать короткое личное сообщение. Он представляется виртуальным ассистентом Arzthelfer AI, уточняет имя собеседника и только после этого своими словами передаёт `message`. Поля `practice_name` и `appointment_at` для этого сценария не нужны.
+
+```bash
+curl -s -X POST https://call.tyeca.dev/api/calls \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"to":"+49170xxxxxxx","scenario":"message","patient_name":"Hanna Bergen",
+       "message":"Ihre Idee beginnt Wirklichkeit zu werden: Dies ist der erste echte Anruf Ihres KI-Telefonassistenten."}'
+```
+
+Результат будет `message_delivered`, `wrong_person` или `voicemail`.
+
 ### Возможные результаты (`outcome`)
 
 | Значение | Смысл |
@@ -220,6 +233,7 @@ sudo docker compose -f deploy/docker-compose.nginx.yml cp api:/data/calls.jsonl 
 | `wrong_person` | Ответил не пациент, детали не раскрывались |
 | `voicemail` | Автоответчик, сообщение не оставлено |
 | `other` | Другое, см. `summary` |
+| `message_delivered` | Сценарий «сообщение»: сообщение передано |
 | `no_answer` / `busy` / `failed` | Не дозвонились (ставит система) |
 | `no_result` | Разговор оборвался до результата (ставит система) |
 

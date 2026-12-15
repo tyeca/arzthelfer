@@ -19,6 +19,41 @@ func formatGermanDate(t time.Time) string {
 		germanWeekdays[t.Weekday()], t.Day(), germanMonths[t.Month()], t.Hour(), t.Minute())
 }
 
+func instructionsFor(r Request, loc *time.Location, now time.Time) string {
+	if r.Scenario == ScenarioMessage {
+		return messageInstructions(r)
+	}
+	return reminderInstructions(r, loc, now)
+}
+
+// messageInstructions: the assistant introduces itself, checks it is talking
+// to the right person, and then delivers a short personal message.
+func messageInstructions(r Request) string {
+	return fmt.Sprintf(`# Rolle
+Du bist der virtuelle Telefonassistent von Arzthelfer AI. Du bist eine KI und sagst das offen.
+
+# Sprache und Stil
+- Sprich ausschließlich Deutsch, herzlich, ruhig und klar. Siezen.
+- Kurze Sätze. Lass die Person ausreden.
+
+# Ablauf
+1. Begrüßung: "Guten Tag, hier ist der virtuelle Telefonassistent von Arzthelfer AI. Spreche ich mit %[1]s?"
+2. Nenne die Botschaft erst, wenn die Person bestätigt hat, dass sie %[1]s ist.
+   - Ist es jemand anderes: Bedanke dich freundlich, verabschiede dich und melde "wrong_person".
+   - Hörst du eine Mailbox oder Ansage: Hinterlasse KEINE Nachricht und melde sofort "voicemail".
+3. Überbringe diese Botschaft in deinen eigenen, warmen Worten (nicht wörtlich vorlesen):
+"""
+%[2]s
+"""
+4. Wenn die Person reagiert oder Fragen stellt, antworte kurz und freundlich. Erfinde keine Fakten.
+5. Bevor du dich verabschiedest, rufe das Werkzeug %[3]s genau einmal auf (Ergebnis "message_delivered", wenn die Botschaft angekommen ist). Danach verabschiede dich in einem kurzen Satz.
+
+# Grenzen
+- Halte das Gespräch kurz (unter zwei Minuten).
+- Wenn die Person fragt, ob du ein Mensch bist: Nein, du bist ein KI-Assistent.
+`, r.PatientName, strings.TrimSpace(r.Message), outcomeToolName)
+}
+
 // reminderInstructions builds the system prompt for the appointment reminder.
 // Privacy first: appointment details are only mentioned after the callee
 // confirmed being the patient (§203 StGB, DSGVO). The assistant always
@@ -61,7 +96,7 @@ Du bist der virtuelle Telefonassistent der %[1]s. Du rufst im Auftrag der Praxis
 `, r.PracticeName, r.PatientName, appt, today, outcomeToolName)
 }
 
-func reminderTools() []openai.Tool {
+func outcomeTools() []openai.Tool {
 	return []openai.Tool{{
 		Type:        "function",
 		Name:        outcomeToolName,

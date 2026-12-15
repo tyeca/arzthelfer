@@ -57,8 +57,20 @@ func (s *Service) validate(r Request, now time.Time) error {
 	if len(s.cfg.AllowedNumbers) > 0 && !slices.Contains(s.cfg.AllowedNumbers, r.To) {
 		return ErrNotAllowed
 	}
-	if strings.TrimSpace(r.PatientName) == "" || strings.TrimSpace(r.PracticeName) == "" || r.AppointmentAt.IsZero() {
-		return fmt.Errorf("%w: patient_name, practice_name and appointment_at are required", ErrInvalidRequest)
+	if strings.TrimSpace(r.PatientName) == "" {
+		return fmt.Errorf("%w: patient_name is required", ErrInvalidRequest)
+	}
+	switch r.Scenario {
+	case "", ScenarioReminder:
+		if strings.TrimSpace(r.PracticeName) == "" || r.AppointmentAt.IsZero() {
+			return fmt.Errorf("%w: practice_name and appointment_at are required", ErrInvalidRequest)
+		}
+	case ScenarioMessage:
+		if m := strings.TrimSpace(r.Message); m == "" || len(m) > 1000 {
+			return fmt.Errorf("%w: message is required (max 1000 characters)", ErrInvalidRequest)
+		}
+	default:
+		return fmt.Errorf("%w: unknown scenario %q", ErrInvalidRequest, r.Scenario)
 	}
 	if h := now.In(s.cfg.Location).Hour(); h < s.cfg.CallHourFrom || h >= s.cfg.CallHourTo {
 		return fmt.Errorf("%w (%02d:00-%02d:00 %s)", ErrOutsideHours, s.cfg.CallHourFrom, s.cfg.CallHourTo, s.cfg.Location)
@@ -189,9 +201,9 @@ func (s *Service) HandleOpenAIWebhook(webhookID string, ev openai.WebhookEvent) 
 	cfg := openai.SessionConfig{
 		Type:         "realtime",
 		Model:        s.cfg.RealtimeModel,
-		Instructions: reminderInstructions(c.Request, s.cfg.Location, time.Now()),
+		Instructions: instructionsFor(c.Request, s.cfg.Location, time.Now()),
 		Audio:        &openai.AudioConfig{Output: &openai.AudioOutput{Voice: s.cfg.RealtimeVoice}},
-		Tools:        reminderTools(),
+		Tools:        outcomeTools(),
 		ToolChoice:   "auto",
 	}
 	if s.cfg.TranscriptionModel != "" {
