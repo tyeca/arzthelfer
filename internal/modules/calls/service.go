@@ -206,13 +206,21 @@ func (s *Service) HandleOpenAIWebhook(webhookID string, ev openai.WebhookEvent) 
 		Model:        s.cfg.RealtimeModel,
 		Instructions: instructionsFor(c.Request, s.cfg.Location, time.Now()),
 		Audio:        &openai.AudioConfig{Output: &openai.AudioOutput{Voice: s.cfg.RealtimeVoice}},
-		Tools:        outcomeTools(),
+		Tools:        toolsFor(c.Request),
 		ToolChoice:   "auto",
 	}
 	if s.cfg.TranscriptionModel != "" {
 		cfg.Audio.Input = &openai.AudioInput{Transcription: &openai.Transcription{Model: s.cfg.TranscriptionModel, Language: "de"}}
 	}
-	if err := s.openai.Accept(ctx, in.CallID, cfg); err != nil {
+	err := s.openai.Accept(ctx, in.CallID, cfg)
+	if err != nil && cfg.Audio.Input != nil && openai.IsClientError(err) {
+		// Most likely the transcription model is not accepted: answer the
+		// call without patient-side transcription rather than not at all.
+		s.log.Warn("accept failed, retrying without input transcription", "ref", ref, "err", err)
+		cfg.Audio.Input = nil
+		err = s.openai.Accept(ctx, in.CallID, cfg)
+	}
+	if err != nil {
 		s.finish(ref, StatusFailed, &Result{Outcome: OutcomeFailed}, err.Error())
 		// Drop the SIP leg so the callee does not keep hearing ringback.
 		if rerr := s.openai.Reject(ctx, in.CallID, 603); rerr != nil {

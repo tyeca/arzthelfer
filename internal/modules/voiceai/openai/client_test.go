@@ -49,4 +49,7 @@ func TestAcceptNoRetryOn400(t *testing.T) {
 	if n.Load() != 1 {
 		t.Fatalf("attempts = %d, want 1", n.Load())
 	}
+	if !IsClientError(err) {
+		t.Fatal("400 should be a client error")
+	}
 }

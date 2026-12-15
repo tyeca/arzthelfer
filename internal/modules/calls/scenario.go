@@ -8,7 +8,10 @@ import (
 	"github.com/tyeca/arzthelfer/internal/modules/voiceai/openai"
 )
 
-const outcomeToolName = "save_call_outcome"
+const (
+	outcomeToolName  = "save_call_outcome"
+	identityToolName = "patient_confirmed"
+)
 
 var germanWeekdays = [...]string{"Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"}
 var germanMonths = [...]string{"", "Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"}
@@ -26,8 +29,10 @@ func instructionsFor(r Request, loc *time.Location, now time.Time) string {
 	return reminderInstructions(r, loc, now)
 }
 
-// messageInstructions: the assistant introduces itself, checks it is talking
-// to the right person, and then delivers a short personal message.
+// messageInstructions: the assistant introduces itself and checks it is
+// talking to the right person. The message itself is spoken in a response
+// the server triggers after patient_confirmed (see deliverMessageResponse),
+// so it cannot be skipped.
 func messageInstructions(r Request) string {
 	return fmt.Sprintf(`# Rolle
 Du bist der virtuelle Telefonassistent von Arzthelfer AI. Du bist eine KI und sagst das offen.
@@ -38,20 +43,29 @@ Du bist der virtuelle Telefonassistent von Arzthelfer AI. Du bist eine KI und sa
 
 # Ablauf
 1. Begrüßung: "Guten Tag, hier ist der virtuelle Telefonassistent von Arzthelfer AI. Spreche ich mit %[1]s?"
-2. Nenne die Botschaft erst, wenn die Person bestätigt hat, dass sie %[1]s ist.
-   - Ist es jemand anderes: Bedanke dich freundlich, verabschiede dich und melde "wrong_person".
-   - Hörst du eine Mailbox oder Ansage: Hinterlasse KEINE Nachricht und melde sofort "voicemail".
-3. Überbringe diese Botschaft in deinen eigenen, warmen Worten (nicht wörtlich vorlesen):
-"""
-%[2]s
-"""
-4. Wenn die Person reagiert oder Fragen stellt, antworte kurz und freundlich. Erfinde keine Fakten.
-5. Bevor du dich verabschiedest, rufe das Werkzeug %[3]s genau einmal auf (Ergebnis "message_delivered", wenn die Botschaft angekommen ist). Danach verabschiede dich in einem kurzen Satz.
+2. Sobald die Person bestätigt, dass sie %[1]s ist: Sag NICHTS, sondern rufe sofort das Werkzeug %[2]s auf. Danach bekommst du die Botschaft, die du überbringen sollst.
+   - Ist es jemand anderes: Bedanke dich freundlich, rufe %[3]s mit "wrong_person" auf.
+   - Hörst du eine Mailbox oder Ansage: Hinterlasse KEINE Nachricht, rufe %[3]s mit "voicemail" auf.
+3. Nachdem du die Botschaft überbracht hast und die Person reagiert hat, antworte kurz und freundlich. Erfinde keine Fakten.
+4. Erst dann rufe %[3]s genau einmal auf (Ergebnis "message_delivered"). Danach verabschiede dich in einem kurzen Satz.
 
 # Grenzen
 - Halte das Gespräch kurz (unter zwei Minuten).
 - Wenn die Person fragt, ob du ein Mensch bist: Nein, du bist ein KI-Assistent.
-`, r.PatientName, strings.TrimSpace(r.Message), outcomeToolName)
+`, r.PatientName, identityToolName, outcomeToolName)
+}
+
+// deliverMessageResponse is the response.create event that makes the
+// assistant speak the message now.
+func deliverMessageResponse(r Request) map[string]any {
+	return map[string]any{
+		"type": "response.create",
+		"response": map[string]any{
+			"instructions": "Überbringe jetzt herzlich und vollständig diese Botschaft, möglichst wörtlich, ohne etwas wegzulassen:\n\n" +
+				strings.TrimSpace(r.Message) +
+				"\n\nFrag danach kurz, ob die Person dazu etwas sagen möchte. Rufe in dieser Antwort kein Werkzeug auf.",
+		},
+	}
 }
 
 // reminderInstructions builds the system prompt for the appointment reminder.
@@ -94,6 +108,19 @@ Du bist der virtuelle Telefonassistent der %[1]s. Du rufst im Auftrag der Praxis
 - Wenn die Person fragt, ob du ein Mensch bist: Nein, du bist ein KI-Assistent der Praxis.
 - Bleib beim Thema. Halte das Gespräch kurz (unter zwei Minuten).
 `, r.PracticeName, r.PatientName, appt, today, outcomeToolName)
+}
+
+func toolsFor(r Request) []openai.Tool {
+	tools := outcomeTools()
+	if r.Scenario == ScenarioMessage {
+		tools = append(tools, openai.Tool{
+			Type:        "function",
+			Name:        identityToolName,
+			Description: "Aufrufen, sobald die Person bestätigt hat, dass sie die gesuchte Person ist. Liefert die Botschaft, die du dann überbringst.",
+			Parameters:  map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
+		})
+	}
+	return tools
 }
 
 func outcomeTools() []openai.Tool {

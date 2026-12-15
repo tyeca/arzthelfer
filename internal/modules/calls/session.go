@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/tyeca/arzthelfer/internal/modules/voiceai/openai"
 )
 
 // goodbyeGrace is how long we let the goodbye audio play out on the phone
@@ -38,7 +40,12 @@ func (s *Service) runSideband(ref, callID string) {
 	})
 	defer maxTimer.Stop()
 
+	call, _ := s.store.Get(ref)
+	req := call.Request
 	outcomeSaved := false
+	identityConfirmed := false
+	messageSpoken := false   // message scenario: the message response completed
+	deliveryPending := false // we asked the model to say the message
 	var hangupTimer *time.Timer
 	defer func() {
 		if hangupTimer != nil {
@@ -64,33 +71,65 @@ func (s *Service) runSideband(ref, callID string) {
 			log.Info("patient said", "text", ev.Transcript)
 
 		case "response.function_call_arguments.done":
-			if ev.Name != outcomeToolName {
-				log.Warn("unknown tool call", "name", ev.Name)
-				continue
-			}
-			var res Result
-			out := map[string]any{"ok": true}
-			if err := json.Unmarshal([]byte(ev.Arguments), &res); err != nil || res.Outcome == "" {
-				log.Error("bad tool arguments", "args", ev.Arguments, "err", err)
-				out = map[string]any{"ok": false, "error": "invalid arguments"}
-			} else {
+			switch ev.Name {
+			case identityToolName:
+				// The person confirmed their identity: make the assistant say the
+				// message now, verbatim, in a response we control.
+				identityConfirmed = true
+				sendToolOutput(ctx, sb, ev.CallID, map[string]any{"ok": true})
+				if req.Scenario == ScenarioMessage && !messageSpoken {
+					deliveryPending = true
+					_ = sb.Send(ctx, deliverMessageResponse(req))
+				} else {
+					_ = sb.Send(ctx, map[string]any{"type": "response.create"})
+				}
+
+			case outcomeToolName:
+				var res Result
+				if err := json.Unmarshal([]byte(ev.Arguments), &res); err != nil || res.Outcome == "" {
+					log.Error("bad tool arguments", "args", ev.Arguments, "err", err)
+					sendToolOutput(ctx, sb, ev.CallID, map[string]any{"ok": false, "error": "invalid arguments"})
+					_ = sb.Send(ctx, map[string]any{"type": "response.create"})
+					continue
+				}
+				if req.Scenario == ScenarioMessage && res.Outcome == OutcomeMessageDelivered && !messageSpoken {
+					// The model claimed delivery without saying the message: refuse
+					// and deliver it now instead of hanging up.
+					log.Warn("message_delivered before the message was spoken, delivering now")
+					sendToolOutput(ctx, sb, ev.CallID, map[string]any{"ok": false, "error": "Die Botschaft wurde noch nicht gesagt. Sie wird jetzt überbracht."})
+					deliveryPending = true
+					_ = sb.Send(ctx, deliverMessageResponse(req))
+					continue
+				}
+				if identityConfirmed {
+					res.PatientVerified = true
+				}
 				outcomeSaved = true
 				s.store.Update(ref, func(c *Call) { c.Result = &res })
 				log.Info("outcome saved", "outcome", res.Outcome, "verified", res.PatientVerified, "summary", res.Summary)
+				sendToolOutput(ctx, sb, ev.CallID, map[string]any{"ok": true})
+				_ = sb.Send(ctx, map[string]any{
+					"type":     "response.create",
+					"response": map[string]any{"instructions": "Verabschiede dich jetzt in einem kurzen Satz. Keine weiteren Fragen."},
+				})
+
+			default:
+				log.Warn("unknown tool call", "name", ev.Name)
 			}
-			outJSON, _ := json.Marshal(out)
-			_ = sb.Send(ctx, map[string]any{
-				"type": "conversation.item.create",
-				"item": map[string]any{"type": "function_call_output", "call_id": ev.CallID, "output": string(outJSON)},
-			})
-			_ = sb.Send(ctx, map[string]any{
-				"type":     "response.create",
-				"response": map[string]any{"instructions": "Verabschiede dich jetzt in einem kurzen Satz. Keine weiteren Fragen."},
-			})
 
 		case "response.done":
+			done := parseResponseDone(ev.Raw)
+			if deliveryPending && !done.hasToolCall {
+				deliveryPending = false
+				if done.status == "completed" {
+					messageSpoken = true
+					log.Info("message spoken")
+				} else {
+					log.Warn("message response not completed", "status", done.status)
+				}
+			}
 			// After the outcome is stored, the next finished response is the goodbye.
-			if outcomeSaved && hangupTimer == nil && !pendingToolCall(ev.Raw) {
+			if outcomeSaved && hangupTimer == nil && !done.hasToolCall {
 				hangupTimer = time.AfterFunc(goodbyeGrace, func() { s.hangup(callID) })
 			}
 
@@ -108,25 +147,40 @@ func (s *Service) runSideband(ref, callID string) {
 	}()
 }
 
-// pendingToolCall reports whether a response.done contains a function call
-// (i.e. it is the tool-call response, not the goodbye).
-func pendingToolCall(raw json.RawMessage) bool {
+type responseDone struct {
+	status      string // completed | cancelled | incomplete | failed
+	hasToolCall bool
+}
+
+// parseResponseDone extracts the status of a response.done event and whether
+// it contains a function call (i.e. it is a tool-call response, not speech only).
+func parseResponseDone(raw json.RawMessage) responseDone {
 	var d struct {
 		Response struct {
+			Status string `json:"status"`
 			Output []struct {
 				Type string `json:"type"`
 			} `json:"output"`
 		} `json:"response"`
 	}
 	if json.Unmarshal(raw, &d) != nil {
-		return false
+		return responseDone{}
 	}
+	r := responseDone{status: d.Response.Status}
 	for _, o := range d.Response.Output {
 		if o.Type == "function_call" {
-			return true
+			r.hasToolCall = true
 		}
 	}
-	return false
+	return r
+}
+
+func sendToolOutput(ctx context.Context, sb *openai.Sideband, callID string, out map[string]any) {
+	b, _ := json.Marshal(out)
+	_ = sb.Send(ctx, map[string]any{
+		"type": "conversation.item.create",
+		"item": map[string]any{"type": "function_call_output", "call_id": callID, "output": string(b)},
+	})
 }
 
 func (s *Service) addTranscript(ref, role, text string) {
