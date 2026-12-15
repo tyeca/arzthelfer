@@ -22,6 +22,7 @@ type Config struct {
 	TwilioAuthToken  string
 	TwilioFromNumber string // E.164, Twilio number or verified caller ID (+49...)
 	TwilioSIPEdge    string // e.g. "frankfurt"; empty = Twilio default
+	TwilioSIPSecure  bool   // add ;secure=true (SRTP media) to the SIP URI
 
 	// OpenAI
 	OpenAIAPIKey        string
@@ -51,6 +52,7 @@ func Load() (*Config, error) {
 		TwilioAuthToken:     os.Getenv("TWILIO_AUTH_TOKEN"),
 		TwilioFromNumber:    os.Getenv("TWILIO_FROM_NUMBER"),
 		TwilioSIPEdge:       env("TWILIO_SIP_EDGE", ""),
+		TwilioSIPSecure:     env("TWILIO_SIP_SECURE", "false") == "true",
 		OpenAIAPIKey:        os.Getenv("OPENAI_API_KEY"),
 		OpenAIProjectID:     os.Getenv("OPENAI_PROJECT_ID"),
 		OpenAIWebhookSecret: os.Getenv("OPENAI_WEBHOOK_SECRET"),
