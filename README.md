@@ -2,7 +2,10 @@
 
 Der intelligente Telefonassistent für Arztpraxen.
 
-Сейчас в репозитории **этап 2: первый AI-звонок**. Сервис звонит на немецкий номер, AI-ассистент по-немецки напоминает о приёме, понимает ответ и сохраняет структурированный результат (подтвердил / не придёт / перенос / перезвонить / нужен сотрудник). Базы данных, очередей и веб-интерфейса пока нет: это следующие этапы.
+Сейчас в репозитории:
+
+- **этап 1, фундамент платформы:** структура сервисов (api, worker, scheduler, migrate, web), PostgreSQL со схемой для многих практик и изоляцией данных (Row-Level Security), шифрование данных пациентов, очередь на Redis, логи, метрики, трейсинг, проверки здоровья, плавная остановка, Docker-образы без root, CI с проверками безопасности. Подробно: [docs/architecture.md](docs/architecture.md).
+- **этап 2, первый AI-звонок (работает):** сервис звонит на немецкий номер, AI-ассистент по-немецки напоминает о приёме, понимает ответ и сохраняет структурированный результат (подтвердил / не придёт / перенос / перезвонить / нужен сотрудник). Пока звонок хранится в памяти и в файле, перевод на PostgreSQL будет на этапе 3.
 
 > Архитектура продакшена, безопасность, право и стоимость: [docs/production-architecture.md](docs/production-architecture.md).
 
@@ -254,32 +257,54 @@ curl -s -X POST https://call.tyeca.dev/api/calls \
 | После ответа гудки, в логах `accept: HTTP 503` | Проверьте, что `TWILIO_SIP_SECURE=false` (SRTP — вероятная причина 503: в инструкциях Twilio для OpenAI используется только TLS). `OPENAI_SIP_HOST=sip-eu…` без EU data residency у проекта (вероятная причина): поставьте `sip.api.openai.com`. Если 503 остаётся, проверьте баланс OpenAI и пришлите `x-request-id` из лога |
 | В логах `bad signature` | `PUBLIC_BASE_URL` должен в точности совпадать с адресом, который знают Twilio и OpenAI (https, без слеша в конце); `OPENAI_WEBHOOK_SECRET` от того же вебхука |
 
-Логи: `sudo docker compose -f deploy/docker-compose.nginx.yml logs -f api`. Там видно каждую реплику AI (`assistant said`), результат (`outcome saved`) и статусы Twilio.
+Логи: `sudo docker compose -f deploy/docker-compose.nginx.yml logs -f api`. Там видно результат (`outcome saved`) и статусы Twilio. Реплики AI и собеседника (`assistant said`, `patient said`) пишутся в лог, только если в `.env` стоит `LOG_CALL_CONTENT=true`: это удобно на тестах, но в продакшене расшифровки с медицинскими данными не должны попадать в логи. Полная расшифровка всегда есть в `GET /api/calls/<id>`.
 Реплики собеседника тоже попадают в лог (`patient said`) и в `transcript`: по умолчанию их расшифровывает `gpt-transcribe`. Выключить можно через `OPENAI_TRANSCRIPTION_MODEL=off`.
 
 ## Структура репозитория
 
 ```
 apps/
-  api/            HTTP-сервис: API звонков + вебхуки Twilio и OpenAI (работает)
-  worker/         зарезервировано: обработка очереди звонков (этап 3)
-  scheduler/      зарезервировано: планировщик и повторные попытки (этап 3)
-  web/            зарезервировано: веб-панель React/TS (этап 4)
+  api/        HTTP-сервис: API звонков + вебхуки Twilio и OpenAI (работает)
+  worker/     выполняет задания из очереди (звонки по задачам: этап 3)
+  scheduler/  находит задачи, которым пора звонить, и ставит их в очередь
+  migrate/    применяет миграции базы данных (запускается один раз на релиз)
+  web/        веб-панель практики (React + TypeScript + Vite), сейчас каркас
 internal/
-  config/         загрузка настроек из переменных окружения
+  platform/   общая основа всех сервисов
+    app/ env/ logging/ telemetry/ health/ httpserver/
+    database/   пул PostgreSQL, транзакции с изоляцией практик, миграции (migrations/*.sql)
+    fieldcrypto/ шифрование полей (AES-256-GCM) и слепой индекс для поиска
+    queue/      надёжная очередь на Redis Streams
+    redisclient/
+  config/     настройки звонков (Twilio, OpenAI, правила)
   modules/
-    calls/        сценарий напоминания, жизненный цикл звонка, результаты
-    telephony/twilio/   Calls API, TwiML, проверка подписи Twilio
-    voiceai/openai/     accept/reject/hangup, sideband WebSocket, проверка подписи вебхука
-    tenants/ patients/ tasks/ scenarios/   зарезервировано (этапы 3–5)
+    calls/            сценарии, жизненный цикл звонка, результаты
+    tasks/            задачи на звонок: диспетчер (scheduler) и исполнитель (worker)
+    telephony/twilio/ voiceai/openai/
+    tenants/ patients/ scenarios/   зарезервировано (этапы 3–5)
 deploy/
-  Dockerfile.api
-  docker-compose.yml        вариант Б: Traefik (HTTPS) + api
-  docker-compose.nginx.yml  вариант А: только api на 127.0.0.1:8090
-  nginx/                    конфиги nginx для call.tyeca.dev
+  Dockerfile                 Go-сервисы (APP=api|worker|scheduler|migrate), distroless, без root
+  Dockerfile.web             веб-панель на nginx без root
+  docker-compose.nginx.yml   VPS вариант А: только api на 127.0.0.1:8090 (ваш сервер)
+  docker-compose.yml         VPS вариант Б: Traefik (HTTPS) + api
+  docker-compose.dev.yml     всё для локальной разработки: PostgreSQL, Redis, миграции, worker, scheduler, web
+  nginx/                     конфиги nginx
+.github/workflows/ci.yml     проверки на каждый PR
 ```
 
-Локальная проверка: `go test ./...` (нужен Go 1.26).
+## Разработка
+
+Нужны Go 1.26, Node.js 24 и Docker.
+
+```bash
+make dev                # PostgreSQL, Redis, миграции, worker, scheduler, web (http://localhost:8081)
+make test               # Go-тесты
+make test-integration   # Go-тесты вместе с PostgreSQL и Redis (после make dev)
+make lint               # golangci-lint, включая gosec
+make web                # проверки и сборка веб-панели
+```
+
+Каждый PR проходит CI: форматирование, `go vet`, тесты с race-детектором на настоящих PostgreSQL и Redis, golangci-lint с gosec, govulncheck, проверки веб-панели и `npm audit`, сборка всех Docker-образов и их сканирование Trivy, поиск секретов и ошибок конфигурации в репозитории.
 
 ## Правовое (кратко, для тестового этапа)
 
@@ -288,4 +313,4 @@ deploy/
 
 ## Что дальше (этап 3)
 
-PostgreSQL вместо памяти и файла, мультитенантность, очередь и планировщик звонков, повторные попытки, настраиваемые сценарии, затем веб-панель.
+Звонки и результаты в PostgreSQL вместо памяти и файла, API задач и пациентов, звонки из очереди через worker, повторные попытки по правилам практики, настраиваемые сценарии. Затем веб-панель (этап 4) и SaaS-функции: вход, роли, тарифы (этап 5).

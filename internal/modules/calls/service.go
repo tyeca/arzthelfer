@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tyeca/arzthelfer/internal/config"
@@ -28,6 +29,7 @@ var (
 	ErrNotAllowed     = errors.New("number is not in ALLOWED_NUMBERS")
 	ErrOutsideHours   = errors.New("outside allowed calling hours")
 	ErrInvalidRequest = errors.New("invalid request")
+	ErrShuttingDown   = errors.New("service is shutting down, try again shortly")
 
 	// +49 followed by 6..13 digits, no leading 0 after the country code.
 	germanE164 = regexp.MustCompile(`^\+49[1-9][0-9]{5,12}$`)
@@ -42,6 +44,9 @@ type Service struct {
 
 	seenMu   sync.Mutex
 	seenHook map[string]time.Time // OpenAI webhook-id -> received at (dedup)
+
+	draining atomic.Bool    // set on shutdown: no new calls
+	active   sync.WaitGroup // live call sessions (sideband goroutines)
 }
 
 func NewService(cfg *config.Config, store *Store, tw *twilio.Client, oa *openai.Client, log *slog.Logger) *Service {
@@ -93,6 +98,9 @@ func (s *Service) sipURI(ref string) string {
 
 // Start places the outbound call.
 func (s *Service) Start(ctx context.Context, r Request) (Call, error) {
+	if s.draining.Load() {
+		return Call{}, ErrShuttingDown
+	}
 	now := time.Now()
 	if err := s.validate(r, now); err != nil {
 		return Call{}, err
@@ -234,8 +242,26 @@ func (s *Service) HandleOpenAIWebhook(webhookID string, ev openai.WebhookEvent) 
 	})
 	s.log.Info("call accepted", "ref", ref, "openai_call_id", in.CallID)
 
-	go s.runSideband(ref, in.CallID)
+	s.active.Go(func() { s.runSideband(ref, in.CallID) })
 	return nil
+}
+
+// Shutdown stops accepting new calls and waits until running conversations
+// have ended (or ctx expires), so a deploy does not cut patients off mid-call.
+// Calls already ringing are still answered while waiting.
+func (s *Service) Shutdown(ctx context.Context) error {
+	s.draining.Store(true)
+	done := make(chan struct{})
+	go func() {
+		s.active.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("calls still running at shutdown: %w", ctx.Err())
+	}
 }
 
 func (s *Service) duplicate(webhookID string) bool {

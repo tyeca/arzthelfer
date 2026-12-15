@@ -38,7 +38,10 @@ func (c *Client) DialSideband(ctx context.Context, callID string) (*Sideband, er
 	u := "wss://api.openai.com/v1/realtime?call_id=" + url.QueryEscape(callID)
 	h := http.Header{}
 	h.Set("Authorization", "Bearer "+c.APIKey)
-	conn, _, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPHeader: h})
+	conn, resp, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPHeader: h})
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
 	if err != nil {
 		return nil, fmt.Errorf("sideband dial: %w", err)
 	}

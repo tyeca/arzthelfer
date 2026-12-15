@@ -1,66 +1,58 @@
-// Command api is the Arzthelfer AI HTTP service (prototype, phase 2):
-// it places outbound reminder calls and receives Twilio/OpenAI webhooks.
+// Command api is the Arzthelfer AI HTTP service: the call API and the
+// Twilio / OpenAI webhooks.
 package main
 
 import (
 	"context"
-	"errors"
-	"log/slog"
-	"net/http"
-	"os"
-	"os/signal"
-	"syscall"
 	"time"
 	_ "time/tzdata" // Europe/Berlin in a minimal container
-
-	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/tyeca/arzthelfer/internal/config"
 	"github.com/tyeca/arzthelfer/internal/modules/calls"
 	"github.com/tyeca/arzthelfer/internal/modules/telephony/twilio"
 	"github.com/tyeca/arzthelfer/internal/modules/voiceai/openai"
+	"github.com/tyeca/arzthelfer/internal/platform/app"
+	"github.com/tyeca/arzthelfer/internal/platform/httpserver"
 )
 
-func main() {
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+func main() { app.Main("api", run) }
 
-	cfg, err := config.Load()
+func run(ctx context.Context, a *app.App) error {
+	httpCfg := httpserver.LoadConfig(a.Env, ":8080")
+	cfg, err := config.Load(a.Env)
 	if err != nil {
-		log.Error("config", "err", err)
-		os.Exit(1)
+		return err
 	}
+	// Running conversations get this long to finish on shutdown.
+	callDrain := a.Env.Duration("CALL_DRAIN_TIMEOUT", cfg.MaxCallDuration+30*time.Second)
+	if err := a.Env.Err(); err != nil {
+		return err
+	}
+
 	store, err := calls.NewStore(cfg.ResultsFile)
 	if err != nil {
-		log.Error("store", "err", err)
-		os.Exit(1)
+		return err
 	}
-	svc := calls.NewService(cfg, store, twilio.New(cfg.TwilioAccountSID, cfg.TwilioAuthToken), openai.New(cfg.OpenAIAPIKey), log)
+	svc := calls.NewService(cfg, store, twilio.New(cfg.TwilioAccountSID, cfg.TwilioAuthToken), openai.New(cfg.OpenAIAPIKey), a.Log)
 
-	r := chi.NewRouter()
-	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer)
-	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
-	svc.Routes(r)
+	router := httpserver.NewRouter(a.Log, httpCfg, a.Tel, a.Health)
+	svc.Routes(router)
 
-	srv := &http.Server{
-		Addr:              cfg.ListenAddr,
-		Handler:           r,
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	// Shutdown order: stop accepting new calls, let running calls finish
+	// while webhooks are still served, then stop the HTTP server.
+	httpCtx, stopHTTP := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopHTTP()
 	go func() {
-		log.Info("listening", "addr", cfg.ListenAddr, "public_url", cfg.PublicBaseURL)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Error("server", "err", err)
-			stop()
+		<-ctx.Done()
+		a.Log.Info("shutdown: waiting for running calls", "timeout", callDrain.String())
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callDrain)
+		defer cancel()
+		if err := svc.Shutdown(dctx); err != nil {
+			a.Log.Warn("shutdown", "err", err)
 		}
+		stopHTTP()
 	}()
-	<-ctx.Done()
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	_ = srv.Shutdown(shutdownCtx)
+
+	a.Log.Info("api ready", "public_url", cfg.PublicBaseURL)
+	return httpserver.Run(httpCtx, a.Log, httpCfg, router, a.Tel, a.Health)
 }

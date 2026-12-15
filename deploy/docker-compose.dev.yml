@@ -1,0 +1,100 @@
+# Local development stack: PostgreSQL, Redis, migrations, worker, scheduler, web.
+# NOT for production: passwords here are fixed dev values.
+#
+#   docker compose -f deploy/docker-compose.dev.yml up -d --build
+#   open http://localhost:8081            (web panel)
+#
+# The call api needs real Twilio/OpenAI credentials from ../.env:
+#   docker compose -f deploy/docker-compose.dev.yml --profile api up -d --build
+#
+# Go integration tests against this stack:
+#   TEST_DATABASE_URL=postgres://postgres:dev-admin-password@localhost:5432/postgres?sslmode=disable \
+#   TEST_REDIS_URL=redis://:dev-redis-password@localhost:6379/15 go test ./...
+name: arzthelfer-dev
+
+x-go-service: &go-service
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  environment: &go-env
+    LOG_LEVEL: debug
+    REDIS_URL: redis://:dev-redis-password@redis:6379/0
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: dev-admin-password
+      POSTGRES_DB: arzthelfer
+    ports: ["127.0.0.1:5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./dev/postgres-init.sql:/docker-entrypoint-initdb.d/10-roles.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d arzthelfer"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--requirepass", "dev-redis-password", "--appendonly", "yes"]
+    ports: ["127.0.0.1:6379:6379"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "dev-redis-password", "--no-auth-warning", "ping"]
+      interval: 3s
+      retries: 20
+
+  migrate:
+    build: { context: .., dockerfile: deploy/Dockerfile, args: { APP: migrate } }
+    command: ["up"]
+    environment:
+      MIGRATE_DATABASE_URL: postgres://postgres:dev-admin-password@postgres:5432/arzthelfer?sslmode=disable
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  worker:
+    <<: *go-service
+    build: { context: .., dockerfile: deploy/Dockerfile, args: { APP: worker } }
+    environment:
+      <<: *go-env
+      DATABASE_URL: postgres://arzthelfer_app:dev-app-password@postgres:5432/arzthelfer?sslmode=disable
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  scheduler:
+    <<: *go-service
+    build: { context: .., dockerfile: deploy/Dockerfile, args: { APP: scheduler } }
+    environment:
+      <<: *go-env
+      DATABASE_URL: postgres://arzthelfer_scheduler:dev-scheduler-password@postgres:5432/arzthelfer?sslmode=disable
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  web:
+    build: { context: .., dockerfile: deploy/Dockerfile.web }
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports: ["127.0.0.1:8081:8080"]
+
+  api:
+    <<: *go-service
+    profiles: [api]
+    build: { context: .., dockerfile: deploy/Dockerfile, args: { APP: api } }
+    env_file: ../.env
+    environment:
+      <<: *go-env
+      RESULTS_FILE: /data/calls.jsonl
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: [calldata:/data]
+
+volumes:
+  pgdata:
+  redisdata:
+  calldata:

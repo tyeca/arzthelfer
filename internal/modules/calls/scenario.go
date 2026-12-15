@@ -75,7 +75,7 @@ func deliverMessageResponse(r Request) map[string]any {
 func reminderInstructions(r Request, loc *time.Location, now time.Time) string {
 	appt := formatGermanDate(r.AppointmentAt.In(loc))
 	today := formatGermanDate(now.In(loc))
-	today = today[:strings.Index(today, " um ")]
+	today, _, _ = strings.Cut(today, " um ")
 
 	return fmt.Sprintf(`# Rolle
 Du bist der virtuelle Telefonassistent der %[1]s. Du rufst im Auftrag der Praxis an, um an einen Termin zu erinnern. Du bist eine KI und sagst das offen.

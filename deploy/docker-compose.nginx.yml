@@ -7,9 +7,19 @@ services:
   api:
     build:
       context: ..
-      dockerfile: deploy/Dockerfile.api
+      dockerfile: deploy/Dockerfile
+      args:
+        APP: api
     restart: unless-stopped
     env_file: ../.env
+    # Running calls get up to MAX_CALL_SECONDS + 30 s to finish on restart/update.
+    stop_grace_period: 5m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
     environment:
       LISTEN_ADDR: ":8080"
       RESULTS_FILE: /data/calls.jsonl

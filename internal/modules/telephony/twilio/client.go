@@ -5,7 +5,7 @@ package twilio
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/sha1"
+	"crypto/sha1" //nolint:gosec // Twilio signs webhooks with HMAC-SHA1; we must verify the same way
 	"encoding/base64"
 	"encoding/json"
 	"fmt"

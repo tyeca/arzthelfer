@@ -1,0 +1,53 @@
+# golangci-lint v2 configuration. Run locally: golangci-lint run ./...
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - gosec          # security: injection, weak crypto, file permissions, timeouts
+    - bodyclose      # HTTP response bodies closed
+    - noctx          # outgoing HTTP requests carry a context
+    - sqlclosecheck  # sql rows/statements closed
+    - rowserrcheck
+    - errorlint      # errors.Is/As instead of ==
+    - copyloopvar
+    - durationcheck
+    - misspell
+    - nilerr
+    - unconvert
+    - wastedassign
+    - gocritic
+    - revive
+  settings:
+    gosec:
+      excludes:
+        - G104 # duplicate of errcheck
+    revive:
+      rules:
+        - name: exported
+          disabled: true
+        - name: package-comments
+          disabled: true
+        - name: var-naming
+          disabled: true
+    gocritic:
+      disabled-checks:
+        - ifElseChain
+  exclusions:
+    presets:
+      - std-error-handling
+    rules:
+      - path: _test\.go
+        linters: [gosec, noctx]
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/tyeca/arzthelfer

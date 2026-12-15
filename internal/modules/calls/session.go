@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/tyeca/arzthelfer/internal/modules/voiceai/openai"
@@ -64,11 +65,11 @@ func (s *Service) runSideband(ref, callID string) {
 		switch ev.Type {
 		case "response.output_audio_transcript.done":
 			s.addTranscript(ref, "assistant", ev.Transcript)
-			log.Info("assistant said", "text", ev.Transcript)
+			s.logContent(log, "assistant said", "text", ev.Transcript)
 
 		case "conversation.item.input_audio_transcription.completed":
 			s.addTranscript(ref, "patient", ev.Transcript)
-			log.Info("patient said", "text", ev.Transcript)
+			s.logContent(log, "patient said", "text", ev.Transcript)
 
 		case "response.function_call_arguments.done":
 			switch ev.Name {
@@ -87,7 +88,8 @@ func (s *Service) runSideband(ref, callID string) {
 			case outcomeToolName:
 				var res Result
 				if err := json.Unmarshal([]byte(ev.Arguments), &res); err != nil || res.Outcome == "" {
-					log.Error("bad tool arguments", "args", ev.Arguments, "err", err)
+					log.Error("bad tool arguments", "err", err)
+					s.logContent(log, "bad tool arguments", "args", ev.Arguments)
 					sendToolOutput(ctx, sb, ev.CallID, map[string]any{"ok": false, "error": "invalid arguments"})
 					_ = sb.Send(ctx, map[string]any{"type": "response.create"})
 					continue
@@ -106,7 +108,8 @@ func (s *Service) runSideband(ref, callID string) {
 				}
 				outcomeSaved = true
 				s.store.Update(ref, func(c *Call) { c.Result = &res })
-				log.Info("outcome saved", "outcome", res.Outcome, "verified", res.PatientVerified, "summary", res.Summary)
+				log.Info("outcome saved", "outcome", res.Outcome, "verified", res.PatientVerified)
+				s.logContent(log, "outcome summary", "summary", res.Summary)
 				sendToolOutput(ctx, sb, ev.CallID, map[string]any{"ok": true})
 				_ = sb.Send(ctx, map[string]any{
 					"type":     "response.create",
@@ -141,10 +144,19 @@ func (s *Service) runSideband(ref, callID string) {
 	}
 	// The SIP call is over (or we lost the sideband). Twilio's "completed"
 	// callback finishes the record; this covers the case it never arrives.
-	go func() {
-		time.Sleep(30 * time.Second)
+	time.AfterFunc(30*time.Second, func() {
 		s.finish(ref, StatusDone, &Result{Outcome: OutcomeNoResult}, "")
-	}()
+	})
+}
+
+// logContent logs conversation content only when LOG_CALL_CONTENT=true
+// (test phase); otherwise only that something happened is logged.
+func (s *Service) logContent(log *slog.Logger, msg, key, value string) {
+	if s.cfg.LogCallContent {
+		log.Info(msg, key, value)
+		return
+	}
+	log.Debug(msg, key+"_len", len(value))
 }
 
 type responseDone struct {

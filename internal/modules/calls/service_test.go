@@ -98,3 +98,13 @@ func TestParseResponseDone(t *testing.T) {
 		t.Fatalf("got %+v", d)
 	}
 }
+
+func TestNoNewCallsAfterShutdown(t *testing.T) {
+	s := testService(t)
+	if err := s.Shutdown(t.Context()); err != nil {
+		t.Fatalf("shutdown with no active calls: %v", err)
+	}
+	if _, err := s.Start(t.Context(), Request{To: "+491701234567"}); !errors.Is(err, ErrShuttingDown) {
+		t.Fatalf("Start after Shutdown: got %v, want ErrShuttingDown", err)
+	}
+}
