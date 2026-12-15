@@ -90,7 +90,7 @@ func (c *Client) post(ctx context.Context, path string, payload any) error {
 		if wait > 0 {
 			select {
 			case <-ctx.Done():
-				return fmt.Errorf("%w (last error: %v)", ctx.Err(), lastErr)
+				return fmt.Errorf("%w (last error: %w)", ctx.Err(), lastErr)
 			case <-time.After(wait):
 			}
 		}

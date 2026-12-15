@@ -10,14 +10,23 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/httprate"
 
 	"github.com/tyeca/arzthelfer/internal/modules/telephony/twilio"
 	"github.com/tyeca/arzthelfer/internal/modules/voiceai/openai"
+	"github.com/tyeca/arzthelfer/internal/platform/httpserver"
 )
 
 // Routes mounts the call API and the provider webhooks.
 func (s *Service) Routes(r chi.Router) {
 	r.Group(func(r chi.Router) {
+		// Rate limit before auth, so token guessing is throttled too.
+		r.Use(httprate.LimitBy(s.cfg.APIRateLimit, time.Minute,
+			func(r *http.Request) (string, error) { return httpserver.ClientIP(r), nil },
+			httprate.WithLimitHandler(func(w http.ResponseWriter, _ *http.Request) {
+				writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many requests"})
+			}),
+		))
 		r.Use(s.requireAdmin)
 		r.Post("/api/calls", s.handleCreate)
 		r.Get("/api/calls/{id}", s.handleGet)
@@ -47,6 +56,9 @@ func (s *Service) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	c, err := s.Start(r.Context(), req)
 	switch {
+	case errors.Is(err, ErrShuttingDown):
+		w.Header().Set("Retry-After", "30")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 	case errors.Is(err, ErrNotGerman), errors.Is(err, ErrNotAllowed), errors.Is(err, ErrInvalidRequest), errors.Is(err, ErrOutsideHours):
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 	case err != nil:
