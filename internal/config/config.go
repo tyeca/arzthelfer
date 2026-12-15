@@ -31,7 +31,7 @@ type Config struct {
 	OpenAISIPHost       string // sip.api.openai.com (sip-eu.* needs EU data residency)
 	RealtimeModel       string
 	RealtimeVoice       string
-	TranscriptionModel  string // optional, empty = no patient-side transcript
+	TranscriptionModel  string // patient-side transcript; "off" in env disables
 
 	// Safety / business rules
 	AllowedNumbers  []string // if non-empty, only these numbers may be called
@@ -59,7 +59,7 @@ func Load() (*Config, error) {
 		OpenAISIPHost:       env("OPENAI_SIP_HOST", "sip.api.openai.com"),
 		RealtimeModel:       env("OPENAI_REALTIME_MODEL", "gpt-realtime-2.1"),
 		RealtimeVoice:       env("OPENAI_REALTIME_VOICE", "marin"),
-		TranscriptionModel:  os.Getenv("OPENAI_TRANSCRIPTION_MODEL"),
+		TranscriptionModel:  env("OPENAI_TRANSCRIPTION_MODEL", "gpt-transcribe"),
 		ResultsFile:         env("RESULTS_FILE", "/data/calls.jsonl"),
 	}
 
@@ -67,6 +67,10 @@ func Load() (*Config, error) {
 		if n = strings.TrimSpace(n); n != "" {
 			c.AllowedNumbers = append(c.AllowedNumbers, n)
 		}
+	}
+
+	if c.TranscriptionModel == "off" {
+		c.TranscriptionModel = ""
 	}
 
 	var err error

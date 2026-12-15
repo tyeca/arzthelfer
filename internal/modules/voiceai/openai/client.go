@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -105,6 +106,24 @@ func (c *Client) post(ctx context.Context, path string, payload any) error {
 	return lastErr
 }
 
+// APIError is a non-2xx response from the OpenAI API.
+type APIError struct {
+	Path      string
+	Status    int
+	RequestID string
+	Body      string
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("openai %s: HTTP %d (x-request-id %s): %s", e.Path, e.Status, e.RequestID, e.Body)
+}
+
+// IsClientError reports whether err is a 4xx (other than 429) API response.
+func IsClientError(err error) bool {
+	var e *APIError
+	return errors.As(err, &e) && e.Status >= 400 && e.Status < 500 && e.Status != http.StatusTooManyRequests
+}
+
 func (c *Client) postOnce(ctx context.Context, path string, raw []byte) (retry bool, err error) {
 	var body io.Reader
 	if raw != nil {
@@ -126,8 +145,7 @@ func (c *Client) postOnce(ctx context.Context, path string, raw []byte) (retry b
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		retry = resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
-		return retry, fmt.Errorf("openai %s: HTTP %d (x-request-id %s): %s",
-			path, resp.StatusCode, resp.Header.Get("x-request-id"), b)
+		return retry, &APIError{Path: path, Status: resp.StatusCode, RequestID: resp.Header.Get("x-request-id"), Body: string(b)}
 	}
 	return false, nil
 }

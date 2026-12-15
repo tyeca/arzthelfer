@@ -210,7 +210,7 @@ sudo docker compose -f deploy/docker-compose.nginx.yml cp api:/data/calls.jsonl 
 
 ### Сценарий «сообщение» (демо-звонок)
 
-Вместо напоминания AI может передать короткое личное сообщение. Он представляется виртуальным ассистентом Arzthelfer AI, уточняет имя собеседника и только после этого своими словами передаёт `message`. Поля `practice_name` и `appointment_at` для этого сценария не нужны.
+Вместо напоминания AI может передать короткое личное сообщение. Он представляется виртуальным ассистентом Arzthelfer AI и уточняет имя собеседника. После подтверждения сервер сам запускает ответ, в котором AI произносит `message` почти дословно. `message_delivered` засчитывается, только если этот ответ прозвучал до конца. Поля `practice_name` и `appointment_at` для этого сценария не нужны.
 
 ```bash
 curl -s -X POST https://call.tyeca.dev/api/calls \
@@ -253,7 +253,7 @@ curl -s -X POST https://call.tyeca.dev/api/calls \
 | В логах `bad signature` | `PUBLIC_BASE_URL` должен в точности совпадать с адресом, который знают Twilio и OpenAI (https, без слеша в конце); `OPENAI_WEBHOOK_SECRET` от того же вебхука |
 
 Логи: `sudo docker compose -f deploy/docker-compose.nginx.yml logs -f api`. Там видно каждую реплику AI (`assistant said`), результат (`outcome saved`) и статусы Twilio.
-Если задать `OPENAI_TRANSCRIPTION_MODEL` (например `gpt-transcribe`), в логе появится и расшифровка речи собеседника (`patient said`).
+Реплики собеседника тоже попадают в лог (`patient said`) и в `transcript`: по умолчанию их расшифровывает `gpt-transcribe`. Выключить можно через `OPENAI_TRANSCRIPTION_MODEL=off`.
 
 ## Структура репозитория
 

@@ -88,11 +88,13 @@ func TestFinishKeepsAIOutcome(t *testing.T) {
 	}
 }
 
-func TestPendingToolCall(t *testing.T) {
-	if !pendingToolCall([]byte(`{"response":{"output":[{"type":"function_call"}]}}`)) {
-		t.Fatal("expected tool call")
+func TestParseResponseDone(t *testing.T) {
+	d := parseResponseDone([]byte(`{"response":{"status":"completed","output":[{"type":"function_call"}]}}`))
+	if !d.hasToolCall || d.status != "completed" {
+		t.Fatalf("got %+v", d)
 	}
-	if pendingToolCall([]byte(`{"response":{"output":[{"type":"message"}]}}`)) {
-		t.Fatal("expected no tool call")
+	d = parseResponseDone([]byte(`{"response":{"status":"cancelled","output":[{"type":"message"}]}}`))
+	if d.hasToolCall || d.status != "cancelled" {
+		t.Fatalf("got %+v", d)
 	}
 }
