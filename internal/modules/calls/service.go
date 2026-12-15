@@ -79,9 +79,12 @@ func (s *Service) validate(r Request, now time.Time) error {
 }
 
 // sipURI builds the SIP target for Twilio <Dial><Sip>:
-// TLS signalling + SRTP media, Frankfurt edge, and our call reference as X-header.
+// TLS signalling (optionally SRTP media and a Twilio edge) and our call reference as X-header.
 func (s *Service) sipURI(ref string) string {
-	u := fmt.Sprintf("sip:%s@%s;transport=tls;secure=true", s.cfg.OpenAIProjectID, s.cfg.OpenAISIPHost)
+	u := fmt.Sprintf("sip:%s@%s;transport=tls", s.cfg.OpenAIProjectID, s.cfg.OpenAISIPHost)
+	if s.cfg.TwilioSIPSecure {
+		u += ";secure=true"
+	}
 	if s.cfg.TwilioSIPEdge != "" {
 		u += ";edge=" + s.cfg.TwilioSIPEdge
 	}
@@ -211,6 +214,10 @@ func (s *Service) HandleOpenAIWebhook(webhookID string, ev openai.WebhookEvent) 
 	}
 	if err := s.openai.Accept(ctx, in.CallID, cfg); err != nil {
 		s.finish(ref, StatusFailed, &Result{Outcome: OutcomeFailed}, err.Error())
+		// Drop the SIP leg so the callee does not keep hearing ringback.
+		if rerr := s.openai.Reject(ctx, in.CallID, 603); rerr != nil {
+			s.log.Warn("reject after failed accept", "ref", ref, "err", rerr)
+		}
 		return err
 	}
 	s.store.Update(ref, func(c *Call) {

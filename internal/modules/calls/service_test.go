@@ -65,9 +65,13 @@ func TestValidate(t *testing.T) {
 }
 
 func TestSIPURI(t *testing.T) {
-	got := testService(t).sipURI("ref1")
-	want := "sip:proj_abc@sip-eu.api.openai.com;transport=tls;secure=true;edge=frankfurt?X-Call-Ref=ref1"
-	if got != want {
+	s := testService(t)
+	if got, want := s.sipURI("ref1"), "sip:proj_abc@sip-eu.api.openai.com;transport=tls;edge=frankfurt?X-Call-Ref=ref1"; got != want {
+		t.Fatalf("got %s", got)
+	}
+	s.cfg.TwilioSIPSecure = true
+	s.cfg.TwilioSIPEdge = ""
+	if got, want := s.sipURI("ref1"), "sip:proj_abc@sip-eu.api.openai.com;transport=tls;secure=true?X-Call-Ref=ref1"; got != want {
 		t.Fatalf("got %s", got)
 	}
 }
