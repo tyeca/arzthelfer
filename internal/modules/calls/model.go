@@ -48,12 +48,12 @@ const (
 
 // Request is what the practice (for now: the operator via curl) submits.
 type Request struct {
-	To            string    `json:"to"`                       // E.164, must be +49...
-	Scenario      string    `json:"scenario,omitempty"`       // "reminder" (default) or "message"
-	PatientName   string    `json:"patient_name"`             // e.g. "Max Mustermann"
-	PracticeName  string    `json:"practice_name,omitempty"`  // reminder: e.g. "Arztpraxis Müller"
-	AppointmentAt time.Time `json:"appointment_at,omitempty"` // reminder: RFC 3339
-	Message       string    `json:"message,omitempty"`        // message: what the assistant should tell the person
+	To            string    `json:"to"`                      // E.164, must be +49...
+	Scenario      string    `json:"scenario,omitempty"`      // "reminder" (default) or "message"
+	PatientName   string    `json:"patient_name"`            // e.g. "Max Mustermann"
+	PracticeName  string    `json:"practice_name,omitempty"` // reminder: e.g. "Arztpraxis Müller"
+	AppointmentAt time.Time `json:"appointment_at,omitzero"` // reminder: RFC 3339
+	Message       string    `json:"message,omitempty"`       // message: what the assistant should tell the person
 }
 
 type Result struct {
