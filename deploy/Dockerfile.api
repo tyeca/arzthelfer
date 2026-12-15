@@ -3,10 +3,13 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/api ./apps/api
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/api ./apps/api && mkdir -p /out/data
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/api /api
+# /data must belong to the nonroot user (uid 65532): a new named volume
+# mounted there inherits this ownership, so results can be written.
+COPY --from=build --chown=65532:65532 /out/data /data
 # tzdata for Europe/Berlin is embedded via time/tzdata import in main.go
 USER nonroot:nonroot
 EXPOSE 8080
