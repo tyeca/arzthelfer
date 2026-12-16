@@ -47,7 +47,7 @@
 - `GET /v1/scenarios`, `GET /v1/scenarios/{id}`
 - `PATCH /v1/scenarios/{id}` `{active}` (только `practice_admin`)
 
-`Scenario = {id, key, version, name, kind: "reminder"|"confirmation"|"cancellation"|"callback"|"message", active, definition: {goal, greeting, questions: string[], handoff, allowed_outcomes: string[]}, updated_at}`
+`Scenario = {id, key, version, name, kind: "reminder"|"confirmation"|"cancellation"|"callback"|"message", active, definition: {goal, greeting, questions: string[], handoff, allowed_outcomes: string[], settings: {retry_minutes: number[]}}, updated_at}`
 
 ## Aufgaben (call_tasks)
 
@@ -57,7 +57,9 @@
 - `POST /v1/tasks/{id}/cancel` → `Task`
 - `POST /v1/tasks/{id}/resolve` — сотрудник обработал случай (`needs_staff=false`) → `Task`
 
-`Task = {id, patient: {id, full_name}, scenario: {id, name, kind}, status: "pending"|"queued"|"in_progress"|"completed"|"failed"|"cancelled", appointment_at, scheduled_at, next_attempt_at, attempts, max_attempts, outcome, needs_staff, created_at}`
+`Task = {id, patient: {id, full_name}, scenario: {id, name, kind}, status: "pending"|"queued"|"in_progress"|"completed"|"failed"|"cancelled", appointment_at, scheduled_at, next_attempt_at, attempts, max_attempts, outcome, needs_staff, staff_reason, callback_wish, summary, last_call_id, resolved_at, created_at}`
+
+`summary`, `callback_wish` — из последней попытки; `staff_reason` — почему нужен сотрудник (по-немецки, для панели).
 
 ## Anrufe (call_attempts)
 
@@ -68,12 +70,18 @@
 
 `CallDetail = CallSummary + {callback_wish, transcript: [{role: "assistant"|"patient", text, at}]}`
 
-Значения `status`/`outcome` — как в миграции `00001_foundation.sql` и `internal/modules/calls/model.go`.
+Значения `status`/`outcome` — как в миграции `00001_foundation.sql` и `internal/modules/calls/model.go`,
+плюс `language_barrier` (человек не понимает по-немецки) и `do_not_call` (просит больше не звонить,
+согласие отзывается автоматически). Незнакомые значения панель показывает как есть.
 
 ## Прототипный API
 
-Прототипные `POST/GET /v1/calls` с `Authorization: Bearer` конфликтуют с `/v1/calls`
-панели. Предложение: перенести их на `/v1/admin/calls`.
+Прототипные `POST/GET /v1/calls` с `Authorization: Bearer` убираются: звонки создаются только
+через задачи (`/v1/tasks`). Согласовано с тредом бизнес-логики 2026-12-16.
+
+## Пользователи
+
+Демо-практику, `practice_admin` и выдуманных пациентов создаёт `admin seed-demo` (api).
 
 ## Демо-режим панели
 
