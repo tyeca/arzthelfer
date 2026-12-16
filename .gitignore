@@ -1,3 +1,4 @@
 .env
 *.jsonl
 /bin/
+apps/site/dist/

@@ -1,0 +1,44 @@
+#=========================================================================#
+# Arzthelfer AI: HestiaCP nginx proxy template (repo: deploy/hestia/)      #
+# Installed by deploy/hestia/install-site.sh. Edit in the repo, not on server. #
+#=========================================================================#
+
+# <domain> (and www.<domain>): the public website, static pages.
+# Upstream: site container 127.0.0.1:8092. Security headers (CSP etc.) come
+# from the container (deploy/nginx/site.conf).
+server {
+	listen      %ip%:%proxy_ssl_port% ssl;
+	server_name %domain_idn% %alias_idn%;
+	server_tokens off;
+	access_log  /var/log/%web_system%/domains/%domain%.log combined;
+	error_log   /var/log/%web_system%/domains/%domain%.error.log error;
+
+	ssl_certificate     %ssl_pem%;
+	ssl_certificate_key %ssl_key%;
+
+	include %home%/%user%/conf/web/%domain%/nginx.hsts.conf*;
+
+	# One address for search engines: www.<domain> -> <domain>.
+	if ($host != "%domain_idn%") {
+		return 301 https://%domain_idn%$request_uri;
+	}
+
+	# Static pages only: no uploads, no other methods.
+	client_max_body_size 16k;
+	if ($request_method !~ ^(GET|HEAD)$) {
+		return 405;
+	}
+
+	location / {
+		proxy_http_version 1.1;
+		proxy_set_header Host              $host;
+		proxy_set_header X-Real-IP         $remote_addr;
+		proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+		proxy_set_header X-Forwarded-Proto $scheme;
+		proxy_set_header Connection        "";
+		proxy_read_timeout 15s;
+		proxy_pass http://127.0.0.1:8092;
+	}
+
+	include %home%/%user%/conf/web/%domain%/nginx.ssl.conf_*;
+}
