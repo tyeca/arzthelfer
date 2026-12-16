@@ -4,8 +4,10 @@
 #   docker compose -f deploy/docker-compose.dev.yml up -d --build
 #   open http://localhost:8081            (web panel)
 #
-# The call api needs real Twilio/OpenAI credentials from ../.env:
+# api and worker need Twilio/OpenAI settings from ../.env (see .env.example):
 #   docker compose -f deploy/docker-compose.dev.yml --profile api up -d --build
+# Demo practice (prints a login for the panel):
+#   docker compose -f deploy/docker-compose.dev.yml run --rm admin seed-demo -email dev@example.de
 #
 # Go integration tests against this stack:
 #   TEST_DATABASE_URL=postgres://postgres:dev-admin-password@localhost:5432/postgres?sslmode=disable \
@@ -20,6 +22,9 @@ x-go-service: &go-service
   environment: &go-env
     LOG_LEVEL: debug
     REDIS_URL: redis://:dev-redis-password@redis:6379/0
+    # Fixed DEV keys (never use them anywhere else).
+    FIELD_ENCRYPTION_KEYS: "k1:ZGV2LWtleS1kZXYta2V5LWRldi1rZXktZGV2LWtleSE="
+    BLIND_INDEX_KEY: "ZGV2LWluZGV4LWtleS1kZXYtaW5kZXgta2V5LWRldiE="
 
 services:
   postgres:
@@ -57,7 +62,9 @@ services:
 
   worker:
     <<: *go-service
+    profiles: [api] # places real calls: needs Twilio/OpenAI settings in ../.env
     build: { context: .., dockerfile: deploy/Dockerfile, args: { APP: worker } }
+    env_file: ../.env
     environment:
       <<: *go-env
       DATABASE_URL: postgres://arzthelfer_app:dev-app-password@postgres:5432/arzthelfer?sslmode=disable
@@ -90,11 +97,22 @@ services:
     env_file: ../.env
     environment:
       <<: *go-env
-      RESULTS_FILE: /data/calls.jsonl
+      DATABASE_URL: postgres://arzthelfer_app:dev-app-password@postgres:5432/arzthelfer?sslmode=disable
     ports: ["127.0.0.1:8080:8080"]
-    volumes: [calldata:/data]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  admin:
+    <<: *go-service
+    restart: "no"
+    profiles: [tools]
+    build: { context: .., dockerfile: deploy/Dockerfile, args: { APP: admin } }
+    environment:
+      <<: *go-env
+      MIGRATE_DATABASE_URL: postgres://postgres:dev-admin-password@postgres:5432/arzthelfer?sslmode=disable
+    depends_on:
+      migrate: { condition: service_completed_successfully }
 
 volumes:
   pgdata:
   redisdata:
-  calldata:
