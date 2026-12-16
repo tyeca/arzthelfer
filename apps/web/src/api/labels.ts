@@ -1,4 +1,4 @@
-import type { CallConsent, CallStatus, ScenarioKind, TaskStatus } from './types'
+import type { CallConsent, ConsentSource, CallStatus, ScenarioKind, TaskStatus } from './types'
 
 // German UI labels for API enums. Unknown values are shown as they are, so a
 // new outcome from the api never breaks the panel.
@@ -69,4 +69,31 @@ export const languageLabels: Record<string, string> = {
   ar: 'Arabisch',
   pl: 'Polnisch',
   uk: 'Ukrainisch',
+}
+
+// Why a task needs a person. The api sends an outcome code or a system reason.
+const staffReasons: Record<string, string> = {
+  unreachable: 'Nach allen Versuchen nicht erreicht',
+  dial_failed: 'Anruf technisch fehlgeschlagen',
+  reschedule_requested: 'Verschiebung gewünscht',
+  callback_requested: 'Rückruf gewünscht',
+  cannot_attend: 'Kann nicht kommen',
+  language_barrier: 'Sprachbarriere',
+  wrong_person: 'Telefonnummer gehört nicht zur Person',
+  needs_staff: 'Team muss übernehmen',
+  do_not_call: 'Keine Anrufe mehr gewünscht',
+}
+
+export function staffReasonLabel(reason: string | null | undefined): string {
+  if (!reason) return 'Bitte prüfen'
+  return staffReasons[reason] ?? outcomeLabels[reason]?.label ?? reason
+}
+
+export const consentSourceLabels: Record<ConsentSource, string> = {
+  paper: 'Schriftlich (Formular)',
+  verbal: 'Mündlich in der Praxis',
+  online: 'Online',
+  patient_request: 'Auf Wunsch der Person',
+  call: 'Am Telefon',
+  import: 'Aus dem PVS übernommen',
 }

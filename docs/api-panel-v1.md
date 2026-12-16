@@ -13,7 +13,8 @@
   Каждый мутирующий запрос (POST/PATCH/DELETE) несёт заголовок
   `X-Requested-With: arzthelfer` — сервер отклоняет без него (CSRF).
 - `401` → панель показывает вход. `403` → нет прав (роль `staff` против `practice_admin`).
-- Ошибки: `{"error": {"code": "invalid_phone", "message": "..."}}`.
+- Ошибки: `{"error": {"code": "invalid_phone", "message": "..."}}`. `message` — английский текст для
+  разработчиков; панель показывает немецкий текст по `code` (`apps/web/src/api/errors.ts`).
   Панель понимает и прототипный вид `{"error": "..."}`.
 - Списки: `{"items": [...], "next_cursor": "..." | null}`, параметры `?limit=&cursor=`.
 - Всё в рамках tenant пользователя из сессии (RLS), tenant_id в запросах не передаётся.
@@ -37,7 +38,8 @@
 ## Patienten
 
 - `GET /v1/patients?query=` — поиск по имени (после расшифровки) или точному номеру (blind index).
-- `POST /v1/patients` `{full_name, phone, preferred_language, call_consent, external_ref?}` → `Patient`
+- `POST /v1/patients` `{full_name, phone, preferred_language, call_consent, consent_source?, external_ref?}` → `Patient`.
+  `consent_source`: `paper` (по умолчанию) | `verbal` | `online` | `patient_request` | `call` | `import`; панель шлёт его только вместе с новым согласием.
 - `PATCH /v1/patients/{id}` — любые поля из POST. `DELETE /v1/patients/{id}` → `204`.
 
 `Patient = {id, full_name, phone (E.164), preferred_language, call_consent: "unknown"|"granted"|"revoked", call_consent_at, external_ref, created_at}`
@@ -45,21 +47,23 @@
 ## Szenarien
 
 - `GET /v1/scenarios`, `GET /v1/scenarios/{id}`
-- `PATCH /v1/scenarios/{id}` `{active}` (только `practice_admin`)
+- `PATCH /v1/scenarios/{id}` `{active?, max_attempts?, retry_minutes?}` (только `practice_admin`)
 
 `Scenario = {id, key, version, name, kind: "reminder"|"confirmation"|"cancellation"|"callback"|"message", active, definition: {goal, greeting, questions: string[], handoff, allowed_outcomes: string[], settings: {retry_minutes: number[]}}, updated_at}`
 
 ## Aufgaben (call_tasks)
 
-- `GET /v1/tasks?status=&needs_staff=true`
+- `GET /v1/tasks?status=&needs_staff=true` (`status` можно через запятую: `pending,queued`)
 - `POST /v1/tasks` (заголовок `Idempotency-Key`) `{patient_id, scenario_id, appointment_at?, scheduled_at, max_attempts?, message?}` → `Task`.
-  `422`, если у пациента нет согласия (`call_consent != granted`) или время вне окна звонков.
+  `422 no_consent`, если у пациента нет согласия. Время вне окна звонков (08–20, кроме воскресений и праздников)
+  не ошибка: звонок переносится на ближайшее окно, `next_attempt_at` показывает, когда он будет.
 - `POST /v1/tasks/{id}/cancel` → `Task`
 - `POST /v1/tasks/{id}/resolve` — сотрудник обработал случай (`needs_staff=false`) → `Task`
 
-`Task = {id, patient: {id, full_name}, scenario: {id, name, kind}, status: "pending"|"queued"|"in_progress"|"completed"|"failed"|"cancelled", appointment_at, scheduled_at, next_attempt_at, attempts, max_attempts, outcome, needs_staff, staff_reason, callback_wish, summary, last_call_id, resolved_at, created_at}`
+`Task = {id, patient: {id, full_name}, scenario: {id, name, kind}, status: "pending"|"queued"|"in_progress"|"completed"|"failed"|"cancelled", appointment_at, scheduled_at, next_attempt_at, attempts, max_attempts, outcome, needs_staff, staff_reason, callback_wish, summary, last_call_id, resolved_at, message?, created_at}`
 
-`summary`, `callback_wish` — из последней попытки; `staff_reason` — почему нужен сотрудник (по-немецки, для панели).
+`summary`, `callback_wish` — из последней попытки; `staff_reason` — код причины (`unreachable`, `dial_failed`
+или outcome), панель переводит его (`staffReasonLabel`).
 
 ## Anrufe (call_attempts)
 

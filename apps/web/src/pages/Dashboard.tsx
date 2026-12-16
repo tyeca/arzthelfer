@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { useApi } from '../api/context'
+import { staffReasonLabel } from '../api/labels'
 import { CallTable } from '../components/CallTable'
 import { FormError, LoadState, PageHeader } from '../components/ui'
 import { relativeDateTime } from '../lib/format'
@@ -64,7 +65,7 @@ export function Dashboard() {
                 <li className="card" key={t.id}>
                   <div className="card-main">
                     <strong>{t.patient.full_name}</strong>
-                    <span className="badge badge-warn">{t.staff_reason ?? 'Bitte prüfen'}</span>
+                    <span className="badge badge-warn">{staffReasonLabel(t.staff_reason)}</span>
                     <p>{t.summary ?? 'Keine Kurzfassung.'}</p>
                     {t.callback_wish && (
                       <p className="muted">

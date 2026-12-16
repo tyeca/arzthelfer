@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ApiError } from './errors'
-import { DemoApi, normalizeGermanPhone } from './demo'
+import { DemoApi, nextCallSlot, normalizeGermanPhone } from './demo'
 
 async function api(now = () => new Date('2026-12-16T10:00:00Z')) {
   const a = new DemoApi({ storage: null, session: null, latencyMs: 0, now })
@@ -22,13 +21,17 @@ describe('DemoApi', () => {
     })
   })
 
-  it('refuses calls outside the call window', async () => {
+  it('moves calls outside the call window to the next slot, skipping Sunday', async () => {
     const a = await api()
-    const err = await a
-      .createTask({ patient_id: 'p-1', scenario_id: 's-reminder', appointment_at: '2026-12-17T09:00:00Z', scheduled_at: '2026-12-16T22:00:00Z' }, 'k2')
-      .catch((e: unknown) => e)
-    expect(err).toBeInstanceOf(ApiError)
-    expect((err as ApiError).code).toBe('outside_call_window')
+    // Wednesday 23:00 Berlin -> Thursday 08:00 Berlin (07:00 UTC).
+    const t = await a.createTask({ patient_id: 'p-1', scenario_id: 's-reminder', appointment_at: '2026-12-18T09:00:00Z', scheduled_at: '2026-12-16T22:00:00Z' }, 'k2')
+    expect(t.next_attempt_at).toBe('2026-12-17T07:00:00.000Z')
+    // Saturday 21:00 Berlin -> Monday 08:00 Berlin.
+    expect(nextCallSlot(new Date('2026-12-19T20:00:00Z')).toISOString()).toBe('2026-12-21T07:00:00.000Z')
+    // Inside the window: unchanged.
+    expect(nextCallSlot(new Date('2026-12-16T10:00:00Z')).toISOString()).toBe('2026-12-16T10:00:00.000Z')
+    // Summer time: 06:00 Berlin (04:00 UTC) -> 08:00 Berlin (06:00 UTC).
+    expect(nextCallSlot(new Date('2026-07-01T04:00:00Z')).toISOString()).toBe('2026-07-01T06:00:00.000Z')
   })
 
   it('is idempotent per key', async () => {

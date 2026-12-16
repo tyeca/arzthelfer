@@ -257,14 +257,9 @@ export class DemoApi implements Api {
       }
       const scheduled = new Date(input.scheduled_at)
       if (Number.isNaN(scheduled.getTime())) throw new ApiError(422, 'invalid_time', 'Ungültiger Zeitpunkt.')
-      if (!withinWindow(scheduled, me.tenant.call_window_start, me.tenant.call_window_end)) {
-        throw new ApiError(
-          422,
-          'outside_call_window',
-          `Anrufe sind nur zwischen ${me.tenant.call_window_start} und ${me.tenant.call_window_end} Uhr erlaubt.`,
-        )
-      }
       const now = this.now()
+      // Like the api: a call outside the call times moves to the next allowed slot.
+      const due = nextCallSlot(scheduled < now ? now : scheduled)
       const t: DemoTask = {
         id: uid('t'),
         patient: { id: p.id, full_name: p.full_name },
@@ -272,7 +267,7 @@ export class DemoApi implements Api {
         status: 'pending',
         appointment_at: input.appointment_at ?? null,
         scheduled_at: scheduled.toISOString(),
-        next_attempt_at: (scheduled < now ? now : scheduled).toISOString(),
+        next_attempt_at: due.toISOString(),
         attempts: 0,
         max_attempts: input.max_attempts ?? 3,
         outcome: null,
@@ -454,7 +449,7 @@ function applyOutcome(t: DemoTask, c: CallDetail, outcome: string, practice: str
     t.status = status === 'failed' ? 'failed' : 'completed'
     if (silent) {
       t.needs_staff = true
-      t.staff_reason = 'Nach allen Versuchen nicht erreicht'
+      t.staff_reason = 'unreachable'
     }
   }
 }
@@ -488,9 +483,28 @@ export function normalizeGermanPhone(raw: string): string | null {
   return s
 }
 
-function withinWindow(d: Date, start: string, end: string): boolean {
-  const hm = new Intl.DateTimeFormat('de-DE', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false }).format(d)
-  return hm >= start && hm < end
+// Next moment inside the call window (08:00–20:00 Berlin, Monday to Saturday).
+// Public holidays are left out in the demo; the api skips them.
+export function nextCallSlot(d: Date): Date {
+  const [sh, sm] = me.tenant.call_window_start.split(':').map(Number)
+  const [eh, em] = me.tenant.call_window_end.split(':').map(Number)
+  let day = berlinStartOfDay(d)
+  for (let i = 0; i < 8; i++) {
+    const start = berlinAt(day, sh, sm)
+    const end = berlinAt(day, eh, em)
+    const sunday = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short' }).format(start) === 'Sun'
+    if (!sunday && d < end) return d > start ? d : start
+    day = berlinStartOfDay(new Date(day.getTime() + 36 * 3600_000))
+  }
+  return d
+}
+
+// hh:mm Berlin time on the Berlin day that starts at dayStart (DST-safe).
+function berlinAt(dayStart: Date, h: number, m: number): Date {
+  const guess = new Date(dayStart.getTime() + (h * 60 + m) * 60_000)
+  const hm = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false }).format(guess).split(':').map(Number)
+  const diff = (h * 60 + m - (hm[0] * 60 + hm[1])) * 60_000
+  return new Date(guess.getTime() + diff)
 }
 
 export function berlinStartOfDay(d: Date): Date {

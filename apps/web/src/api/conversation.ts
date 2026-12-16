@@ -58,7 +58,7 @@ export function buildConversation(c: ConversationInput): Conversation {
       verified = false
       summary = 'Angerufene Person ist nicht die Patientin bzw. der Patient. Telefonnummer prüfen.'
       needsStaff = true
-      staffReason = 'Telefonnummer gehört nicht zur Person'
+      staffReason = 'wrong_person'
       break
     case 'language_barrier':
       p('Sorry… German… not good. Ich nicht verstehen.')
@@ -66,7 +66,7 @@ export function buildConversation(c: ConversationInput): Conversation {
       verified = false
       summary = 'Person versteht kaum Deutsch. Rückruf durch das Team, ggf. auf Englisch.'
       needsStaff = true
-      staffReason = 'Sprachbarriere'
+      staffReason = 'language_barrier'
       break
     case 'do_not_call':
       p('Ja. Bitte rufen Sie mich nicht mehr mit so einem Automaten an.')
@@ -98,7 +98,7 @@ export function buildConversation(c: ConversationInput): Conversation {
           summary = 'Möchte den Termin verschieben, bevorzugt eine Woche später vormittags.'
           callbackWish = 'Vormittags'
           needsStaff = true
-          staffReason = 'Verschiebung gewünscht'
+          staffReason = 'reschedule_requested'
           break
         case 'callback_requested':
           p('Ich habe noch eine Frage zu meinen Laborwerten. Kann mich jemand aus der Praxis anrufen?')
@@ -108,7 +108,7 @@ export function buildConversation(c: ConversationInput): Conversation {
           summary = 'Frage zu Laborwerten. Bittet um Rückruf durch das Team.'
           callbackWish = 'Heute ab 16 Uhr'
           needsStaff = true
-          staffReason = 'Rückruf gewünscht'
+          staffReason = 'callback_requested'
           break
         case 'message_delivered':
           p('Ah, schön, danke für die Nachricht!')

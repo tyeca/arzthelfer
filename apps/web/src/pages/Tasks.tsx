@@ -1,7 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { useApi } from '../api/context'
-import { outcomeLabel, taskStatusLabels } from '../api/labels'
+import { outcomeLabel, staffReasonLabel, taskStatusLabels } from '../api/labels'
 import type { Patient, Scenario, Task, TaskFilter } from '../api/types'
 import { useMe } from '../auth/useAuth'
 import { Badge, FormError, LoadState, PageHeader } from '../components/ui'
@@ -124,7 +124,7 @@ function TaskRow({ task: t, onCancel, onResolve }: { task: Task; onCancel: () =>
         {t.needs_staff && (
           <>
             {' '}
-            <Badge tone="warn">Team: {t.staff_reason ?? 'prüfen'}</Badge>
+            <Badge tone="warn">Team: {staffReasonLabel(t.staff_reason)}</Badge>
           </>
         )}
       </td>
@@ -162,7 +162,7 @@ function NewTaskForm({ preselectPatient, onClose, onCreated }: { preselectPatien
   const [maxAttempts, setMaxAttempts] = useState(3)
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
-  const [done, setDone] = useState(false)
+  const [created, setCreated] = useState<{ at: string; soon: boolean } | null>(null)
   // One key per form instance: a double click never creates two calls.
   const [idempotencyKey, setIdempotencyKey] = useState(newKey)
 
@@ -179,7 +179,7 @@ function NewTaskForm({ preselectPatient, onClose, onCreated }: { preselectPatien
     try {
       const sched = when === 'now' ? new Date() : fromLocalInput(scheduled)
       const appt = needsAppointment ? fromLocalInput(appointment) : null
-      await api.createTask(
+      const task = await api.createTask(
         {
           patient_id: patientId,
           scenario_id: scenarioId,
@@ -190,7 +190,9 @@ function NewTaskForm({ preselectPatient, onClose, onCreated }: { preselectPatien
         },
         idempotencyKey,
       )
-      setDone(true)
+      // The api moves a call outside the practice's call times to the next allowed slot.
+      const at = task.next_attempt_at ?? task.scheduled_at
+      setCreated({ at, soon: new Date(at).getTime() - Date.now() < 2 * 60_000 })
       setIdempotencyKey(newKey())
       onCreated()
     } catch (err) {
@@ -200,14 +202,18 @@ function NewTaskForm({ preselectPatient, onClose, onCreated }: { preselectPatien
     }
   }
 
-  if (done) {
+  if (created) {
+    const { at, soon } = created
     return (
       <div className="panel form-panel" role="status">
         <p>
-          <strong>Aufgabe angelegt.</strong> {when === 'now' ? 'Der Assistent ruft gleich an. Das Ergebnis erscheint unten und auf dem Dashboard.' : 'Der Anruf erfolgt zum geplanten Zeitpunkt.'}
+          <strong>Aufgabe angelegt.</strong>{' '}
+          {soon
+            ? 'Der Assistent ruft gleich an. Das Ergebnis erscheint unten und auf dem Dashboard.'
+            : `Der Anruf ist geplant für ${relativeDateTime(at)}${when === 'now' ? ' (nächste Anrufzeit der Praxis)' : ''}.`}
         </p>
         <div className="form-actions">
-          <button type="button" className="button" onClick={() => setDone(false)}>
+          <button type="button" className="button" onClick={() => setCreated(null)}>
             Weiteren Anruf planen
           </button>
           <button type="button" className="button" onClick={onClose}>
@@ -271,7 +277,7 @@ function NewTaskForm({ preselectPatient, onClose, onCreated }: { preselectPatien
             <input type="radio" name="when" checked={when === 'later'} onChange={() => setWhen('later')} /> Zu einem Zeitpunkt
           </label>
           <span className="hint span-2">
-            Anrufzeiten der Praxis: {me.tenant.call_window_start}–{me.tenant.call_window_end} Uhr
+            Anrufzeiten der Praxis: {me.tenant.call_window_start}–{me.tenant.call_window_end} Uhr, außer sonn- und feiertags. Außerhalb davon ruft der Assistent zur nächsten Anrufzeit an.
           </span>
           {when === 'later' && <input type="datetime-local" aria-label="Zeitpunkt des Anrufs" required value={scheduled} onChange={(e) => setScheduled(e.target.value)} />}
         </fieldset>

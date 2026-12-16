@@ -36,11 +36,14 @@ export interface Patient {
   created_at: string
 }
 
+export type ConsentSource = 'paper' | 'verbal' | 'online' | 'patient_request' | 'call' | 'import'
+
 export interface PatientInput {
   full_name: string
   phone: string
   preferred_language: string
   call_consent: CallConsent
+  consent_source?: ConsentSource // how consent was given (api default: paper)
   external_ref?: string | null
 }
 
@@ -96,6 +99,7 @@ export interface Task {
   summary: string | null // of the latest attempt
   last_call_id: string | null
   resolved_at: string | null
+  message?: string | null // scenario "message" only
   created_at: string
 }
 
@@ -153,7 +157,7 @@ export interface Page<T> {
 }
 
 export interface TaskFilter {
-  status?: TaskStatus
+  status?: TaskStatus // the api also accepts "a,b"
   needs_staff?: boolean
 }
 
