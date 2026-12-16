@@ -1,0 +1,45 @@
+#=========================================================================#
+# Arzthelfer AI: HestiaCP nginx proxy template (repo: deploy/hestia/)      #
+# Installed by deploy/hestia/install.sh. Edit in the repo, not on server.  #
+#=========================================================================#
+
+# app.<domain>: the practice web panel (static SPA) plus the API on the same
+# origin (/v1/...), so the browser needs no CORS and cookies stay first-party.
+# Upstreams: web container 127.0.0.1:8091, api container 127.0.0.1:8090.
+# Security headers (CSP etc.) come from the web container (deploy/nginx/web.conf).
+server {
+	listen      %ip%:%proxy_ssl_port% ssl;
+	server_name %domain_idn% %alias_idn%;
+	server_tokens off;
+	access_log  /var/log/%web_system%/domains/%domain%.log combined;
+	error_log   /var/log/%web_system%/domains/%domain%.error.log error;
+
+	ssl_certificate     %ssl_pem%;
+	ssl_certificate_key %ssl_key%;
+
+	include %home%/%user%/conf/web/%domain%/nginx.hsts.conf*;
+
+	add_header X-Content-Type-Options "nosniff" always;
+	add_header Referrer-Policy "no-referrer" always;
+
+	# Passed to the containers (inherited by every location below).
+	proxy_http_version 1.1;
+	proxy_set_header Host              $host;
+	proxy_set_header X-Real-IP         $remote_addr;
+	proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+	proxy_set_header X-Forwarded-Proto $scheme;
+	proxy_set_header Connection        "";
+	proxy_read_timeout 30s;
+
+	client_max_body_size 1m;
+
+	location /v1/ {
+		proxy_pass http://127.0.0.1:8090;
+	}
+
+	location / {
+		proxy_pass http://127.0.0.1:8091;
+	}
+
+	include %home%/%user%/conf/web/%domain%/nginx.ssl.conf_*;
+}

@@ -53,6 +53,6 @@ func run(ctx context.Context, a *app.App) error {
 		stopHTTP()
 	}()
 
-	a.Log.Info("api ready", "public_url", cfg.PublicBaseURL)
+	a.Log.Info("api ready", "public_url", cfg.PublicBaseURL, "hooks_url", cfg.HooksBaseURL)
 	return httpserver.Run(httpCtx, a.Log, httpCfg, router, a.Tel, a.Health)
 }

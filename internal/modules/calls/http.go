@@ -17,7 +17,16 @@ import (
 	"github.com/tyeca/arzthelfer/internal/platform/httpserver"
 )
 
+// HooksPrefix is the internal path prefix of the webhooks served on
+// HOOKS_BASE_URL: the reverse proxy maps hooks.<domain>/twilio/status to
+// /hooks/twilio/status and hooks.<domain>/openai to /hooks/openai.
+const HooksPrefix = "/hooks"
+
 // Routes mounts the call API and the provider webhooks.
+//
+// The API is served under /v1 (api.<domain>/v1/...) and, for the prototype,
+// under /api. Webhooks are served under /hooks (hooks.<domain>) and, for the
+// prototype, under /webhooks.
 func (s *Service) Routes(r chi.Router) {
 	r.Group(func(r chi.Router) {
 		// Rate limit before auth, so token guessing is throttled too.
@@ -28,11 +37,25 @@ func (s *Service) Routes(r chi.Router) {
 			}),
 		))
 		r.Use(s.requireAdmin)
-		r.Post("/api/calls", s.handleCreate)
-		r.Get("/api/calls/{id}", s.handleGet)
+		for _, prefix := range []string{"/v1", "/api"} {
+			r.Post(prefix+"/calls", s.handleCreate)
+			r.Get(prefix+"/calls/{id}", s.handleGet)
+		}
 	})
-	r.Post("/webhooks/twilio/status", s.handleTwilioStatus)
+
+	// Legacy: Twilio signed PUBLIC_BASE_URL + path.
+	r.Post("/webhooks/twilio/status", s.twilioStatusHandler(func(r *http.Request) string {
+		return s.cfg.PublicBaseURL + r.URL.RequestURI()
+	}))
 	r.Post("/webhooks/openai", s.handleOpenAI)
+
+	if s.cfg.HooksBaseURL != "" {
+		// Twilio signed HOOKS_BASE_URL + the path without our internal prefix.
+		r.Post(HooksPrefix+"/twilio/status", s.twilioStatusHandler(func(r *http.Request) string {
+			return s.cfg.HooksBaseURL + strings.TrimPrefix(r.URL.RequestURI(), HooksPrefix)
+		}))
+		r.Post(HooksPrefix+"/openai", s.handleOpenAI)
+	}
 }
 
 func (s *Service) requireAdmin(next http.Handler) http.Handler {
@@ -78,13 +101,18 @@ func (s *Service) handleGet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, c)
 }
 
-func (s *Service) handleTwilioStatus(w http.ResponseWriter, r *http.Request) {
+// twilioStatusHandler validates the Twilio signature against the public URL
+// that Twilio requested (signedURL) and processes the status callback.
+func (s *Service) twilioStatusHandler(signedURL func(*http.Request) string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { s.handleTwilioStatus(w, r, signedURL(r)) }
+}
+
+func (s *Service) handleTwilioStatus(w http.ResponseWriter, r *http.Request, fullURL string) {
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
-	fullURL := s.cfg.PublicBaseURL + r.URL.RequestURI()
 	if !twilio.ValidSignature(s.cfg.TwilioAuthToken, fullURL, r.PostForm, r.Header.Get("X-Twilio-Signature")) {
 		s.log.Warn("twilio webhook: bad signature", "url", fullURL)
 		http.Error(w, "forbidden", http.StatusForbidden)

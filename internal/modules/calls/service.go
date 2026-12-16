@@ -96,6 +96,14 @@ func (s *Service) sipURI(ref string) string {
 	return u + "?" + CallRefHeader + "=" + url.QueryEscape(ref)
 }
 
+// twilioStatusURL is the status callback Twilio calls for this call.
+func (s *Service) twilioStatusURL(ref string) string {
+	if s.cfg.HooksBaseURL != "" {
+		return s.cfg.HooksBaseURL + "/twilio/status?ref=" + url.QueryEscape(ref)
+	}
+	return s.cfg.PublicBaseURL + "/webhooks/twilio/status?ref=" + url.QueryEscape(ref)
+}
+
 // Start places the outbound call.
 func (s *Service) Start(ctx context.Context, r Request) (Call, error) {
 	if s.draining.Load() {
@@ -108,7 +116,7 @@ func (s *Service) Start(ctx context.Context, r Request) (Call, error) {
 	c := &Call{ID: newID(), Request: r, Status: StatusQueued, CreatedAt: now.UTC()}
 	s.store.Put(c)
 
-	statusURL := s.cfg.PublicBaseURL + "/webhooks/twilio/status?ref=" + url.QueryEscape(c.ID)
+	statusURL := s.twilioStatusURL(c.ID)
 	tc, err := s.twilio.CreateCall(ctx, twilio.CreateCallParams{
 		To:             r.To,
 		From:           s.cfg.TwilioFromNumber,
