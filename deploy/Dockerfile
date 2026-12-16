@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # One image per Go service. Build from the repository root:
 #   docker build -f deploy/Dockerfile --build-arg APP=api -t arzthelfer-api .
-# APP is one of: api, worker, scheduler, migrate.
+# APP is one of: api, worker, scheduler, migrate, booking.
 # Base images are pinned by digest (Dependabot keeps them current).
 
 FROM golang:1.27-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS build

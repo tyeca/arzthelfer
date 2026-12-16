@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Connects the HestiaCP web domain <domain> (the root, plus its www. alias) to
-# the website container "site" (deploy/docker-compose.nginx.yml, 127.0.0.1:8092).
+# the website containers (deploy/docker-compose.nginx.yml):
+#   pages      -> site     127.0.0.1:8092
+#   /booking/  -> booking  127.0.0.1:8093 (intro-call booking)
 # The subdomains api./app./hooks. are handled by install.sh and stay untouched.
 #
 # Usage (as root, from the repo):  sudo bash deploy/hestia/install-site.sh [domain]
@@ -23,6 +25,9 @@ die() { echo "ОШИБКА: $*" >&2; exit 1; }
 
 curl -fsS -m 3 "http://127.0.0.1:8092/healthz" >/dev/null 2>&1 ||
 	die "сайт не отвечает на 127.0.0.1:8092. Сначала: sudo docker compose -f deploy/docker-compose.nginx.yml --env-file .env up -d --build site"
+
+curl -fsS -m 3 "http://127.0.0.1:8093/healthz" >/dev/null 2>&1 ||
+	echo "ВНИМАНИЕ: запись на звонок не отвечает на 127.0.0.1:8093 (запустите контейнер booking), страница /termin/ покажет ошибку"
 
 confdir="$(ls -d /home/*/conf/web/"$DOMAIN" 2>/dev/null | head -n1 || true)"
 [ -n "$confdir" ] || die "домен $DOMAIN не найден в Hestia (создайте его в панели: Web -> Add Web Domain)"
@@ -52,3 +57,5 @@ echo
 printf 'Готово. https://%s/ -> HTTP ' "$DOMAIN"
 curl -s -o /dev/null -m 10 -w '%{http_code}\n' "https://$DOMAIN/" || echo "нет ответа"
 echo "(должно быть 200; английская версия: https://$DOMAIN/en/)"
+printf 'Запись на звонок: https://%s/booking/slots -> HTTP ' "$DOMAIN"
+curl -s -o /dev/null -m 10 -w '%{http_code}\n' "https://$DOMAIN/booking/slots" || echo "нет ответа"
