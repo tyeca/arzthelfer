@@ -4,7 +4,7 @@ export default {
   lang: 'de',
   locale: 'de_DE',
   name: 'Deutsch',
-  paths: { home: '/', imprint: '/impressum/', privacy: '/datenschutz/' },
+  paths: { home: '/', imprint: '/impressum/', privacy: '/datenschutz/', booking: '/termin/' },
   meta: {
     title: 'Arzthelfer AI – der KI-Telefonassistent für Arztpraxen',
     description:
@@ -127,8 +127,9 @@ export default {
   contact: {
     kicker: 'Kontakt',
     title: 'Lernen Sie Arzthelfer AI kennen',
-    lead: 'In einer kurzen Demo zeigen wir Ihnen, wie ein Anruf klingt und wie die Ergebnisse im Dashboard aussehen. Unverbindlich und kostenlos.',
-    button: 'Demo per E-Mail anfragen',
+    lead: 'In einem kostenlosen Gespräch von 30 Minuten zeigen wir Ihnen, wie ein Anruf klingt und wie die Ergebnisse im Dashboard aussehen. Wählen Sie einfach einen freien Termin.',
+    button: 'Termin buchen',
+    mail: 'Lieber per E-Mail',
     subject: 'Demo-Anfrage Arzthelfer AI',
     body: 'Guten Tag,\n\nwir interessieren uns für eine Demo von Arzthelfer AI.\n\nPraxis:\nFachrichtung:\nOrt:\nTelefon für Rückfragen:\nGewünschter Termin:\n\nViele Grüße',
     hint: 'Bitte senden Sie uns keine Patientendaten per E-Mail.',
@@ -170,8 +171,58 @@ export default {
 <p>Beim Aufruf der Website verarbeitet unser Server technisch notwendige Daten (IP-Adresse, Datum und Uhrzeit, aufgerufene Seite, Browserkennung), um die Website sicher auszuliefern und Angriffe abzuwehren. Rechtsgrundlage ist Art. 6 Abs. 1 lit. f DSGVO. [Speicherdauer und Hosting-Anbieter werden ergänzt.]</p>
 <h2>4. Kontakt per E-Mail</h2>
 <p>Wenn Sie uns schreiben, verarbeiten wir Ihre Angaben, um Ihre Anfrage zu beantworten (Art. 6 Abs. 1 lit. b DSGVO). Bitte senden Sie uns keine Patientendaten per E-Mail.</p>
-<h2>5. Ihre Rechte</h2>
+<h2>5. Terminbuchung</h2>
+<p>Wenn Sie über diese Website einen Termin buchen, verarbeiten wir Name, Praxis, E-Mail-Adresse, optional Telefonnummer und Nachricht sowie den gewählten Termin, um das Gespräch zu vereinbaren und durchzuführen (Art. 6 Abs. 1 lit. b DSGVO). Die Buchung wird auf unserem eigenen Server gespeichert, nicht bei einem externen Terminanbieter, und 30 Tage nach dem Termin automatisch gelöscht. Sie erhalten eine Bestätigung per E-Mail.</p>
+<h2>6. Ihre Rechte</h2>
 <p>Sie haben das Recht auf Auskunft, Berichtigung, Löschung, Einschränkung der Verarbeitung, Datenübertragbarkeit und Widerspruch sowie das Recht auf Beschwerde bei einer Datenschutz-Aufsichtsbehörde.</p>`,
+  },
+  booking: {
+    title: 'Termin buchen · Arzthelfer AI',
+    description: 'Buchen Sie ein kostenloses, unverbindliches Kennenlerngespräch mit Arzthelfer AI. 30 Minuten per Video.',
+    heading: 'Termin buchen',
+    sub: 'Wählen Sie einen passenden Termin für ein Gespräch mit uns. Wir zeigen Ihnen Arzthelfer AI und beantworten Ihre Fragen.',
+    host: 'Hanna Bergen',
+    team: 'Arzthelfer AI',
+    event: 'Kostenloses Kennenlerngespräch',
+    duration: '30 Min.',
+    video: 'Videogespräch, den Link erhalten Sie per E-Mail',
+    introTitle: 'Arzthelfer AI unverbindlich kennenlernen',
+    intro: [
+      'Wir sprechen darüber, wie viel Zeit Ihr Team heute mit Terminerinnerungen, Bestätigungen, Absagen und Rückrufen am Telefon verbringt und wo es am meisten hakt.',
+      'Wir zeigen Ihnen live, wie ein Anruf von Arzthelfer AI klingt und wie die Ergebnisse im Dashboard ankommen. Danach erhalten Sie eine ehrliche Einschätzung, welche Anrufe sich in Ihrer Praxis sinnvoll automatisieren lassen und welche besser bei Ihrem Team bleiben.',
+      'Das Gespräch ist kostenlos und unverbindlich. Vorbereiten müssen Sie nichts.',
+    ],
+    introCta: 'Wählen Sie einfach rechts einen freien Termin.',
+    pickDate: 'Datum und Uhrzeit wählen',
+    prev: 'Vorheriger Monat',
+    next: 'Nächster Monat',
+    weekdays: ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'],
+    months: ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'],
+    timezone: 'Alle Zeiten in deutscher Zeit (Europe/Berlin)',
+    chooseDay: 'Bitte wählen Sie einen Tag.',
+    noSlots: 'An diesem Tag ist leider kein Termin frei.',
+    loading: 'Freie Termine werden geladen …',
+    loadError: 'Die freien Termine konnten nicht geladen werden. Bitte versuchen Sie es später erneut oder schreiben Sie uns.',
+    formTitle: 'Ihre Angaben',
+    change: 'Ändern',
+    name: 'Ihr Name',
+    practice: 'Praxis',
+    email: 'E-Mail',
+    phone: 'Telefon (optional)',
+    note: 'Möchten Sie uns vorab etwas mitteilen? (optional)',
+    notePlaceholder: 'z. B. Fachrichtung, ungefähre Zahl der Anrufe pro Woche',
+    privacy: 'Ich bin einverstanden, dass meine Angaben zur Vereinbarung und Durchführung des Termins verarbeitet werden. Details in der <a href="{{privacy}}">Datenschutzerklärung</a>.',
+    noPatientData: 'Bitte geben Sie keine Patientendaten ein.',
+    submit: 'Termin verbindlich buchen',
+    sending: 'Wird gebucht …',
+    invalid: 'Bitte prüfen Sie die markierten Felder.',
+    taken: 'Dieser Termin wurde gerade vergeben. Bitte wählen Sie einen anderen.',
+    tooMany: 'Zu viele Versuche. Bitte versuchen Sie es später erneut.',
+    failed: 'Die Buchung hat leider nicht geklappt. Bitte versuchen Sie es erneut oder schreiben Sie uns.',
+    doneTitle: 'Ihr Termin ist gebucht',
+    doneText: 'Sie erhalten gleich eine Bestätigung per E-Mail mit Kalendereintrag. Den Link zum Videogespräch senden wir Ihnen vor dem Termin.',
+    back: 'Zur Startseite',
+    noscript: 'Für die Terminauswahl wird JavaScript benötigt. Schreiben Sie uns alternativ eine E-Mail:',
   },
   notFound: { title: 'Seite nicht gefunden', text: 'Diese Seite gibt es leider nicht.', back: 'Zur Startseite' },
 }

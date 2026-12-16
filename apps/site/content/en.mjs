@@ -3,7 +3,7 @@ export default {
   lang: 'en',
   locale: 'en_GB',
   name: 'English',
-  paths: { home: '/en/', imprint: '/en/imprint/', privacy: '/en/privacy/' },
+  paths: { home: '/en/', imprint: '/en/imprint/', privacy: '/en/privacy/', booking: '/en/book/' },
   meta: {
     title: 'Arzthelfer AI – the AI phone assistant for medical practices',
     description:
@@ -126,8 +126,9 @@ export default {
   contact: {
     kicker: 'Contact',
     title: 'Get to know Arzthelfer AI',
-    lead: 'In a short demo we show you how a call sounds and what the results look like in the dashboard. Free and without obligation.',
-    button: 'Request a demo by email',
+    lead: 'In a free 30-minute call we show you how a call sounds and what the results look like in the dashboard. Just pick a free slot.',
+    button: 'Book a call',
+    mail: 'Prefer email',
     subject: 'Demo request Arzthelfer AI',
     body: 'Hello,\n\nwe are interested in a demo of Arzthelfer AI.\n\nPractice:\nSpecialty:\nCity:\nPhone for questions:\nPreferred date:\n\nBest regards',
     hint: 'Please do not send us any patient data by email.',
@@ -167,8 +168,58 @@ export default {
 <p>When you visit the website, our server processes technically necessary data (IP address, date and time, requested page, browser identifier) to deliver the website securely and fend off attacks. Legal basis: Art. 6(1)(f) GDPR. [Retention period and hosting provider to be added.]</p>
 <h2>4. Contact by email</h2>
 <p>If you write to us, we process your details to answer your request (Art. 6(1)(b) GDPR). Please do not send us any patient data by email.</p>
-<h2>5. Your rights</h2>
+<h2>5. Booking a call</h2>
+<p>When you book a call on this website, we process your name, practice, email address, optionally your phone number and message, and the chosen time to arrange and hold the call (Art. 6(1)(b) GDPR). The booking is stored on our own server, not with an external scheduling provider, and deleted automatically 30 days after the appointment. You receive a confirmation by email.</p>
+<h2>6. Your rights</h2>
 <p>You have the right of access, rectification, erasure, restriction of processing, data portability and objection, and the right to lodge a complaint with a data protection supervisory authority.</p>`,
+  },
+  booking: {
+    title: 'Book a call · Arzthelfer AI',
+    description: 'Book a free, no-obligation intro call with Arzthelfer AI. 30 minutes by video.',
+    heading: 'Book a call',
+    sub: 'Pick a time that suits you for a call with us. We will show you Arzthelfer AI and answer your questions.',
+    host: 'Hanna Bergen',
+    team: 'Arzthelfer AI',
+    event: 'Free intro call',
+    duration: '30 min',
+    video: 'Video call, you will receive the link by email',
+    introTitle: 'Get to know Arzthelfer AI, no strings attached',
+    intro: [
+      'We talk about how much time your team spends on the phone with appointment reminders, confirmations, cancellations and callbacks, and where it hurts most.',
+      'We show you live how a call by Arzthelfer AI sounds and how the results arrive in the dashboard. Afterwards you get an honest assessment of which calls make sense to automate in your practice and which are better left with your team.',
+      'The call is free and without obligation. No preparation needed.',
+    ],
+    introCta: 'Simply pick a free slot on the right.',
+    pickDate: 'Select a date and time',
+    prev: 'Previous month',
+    next: 'Next month',
+    weekdays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+    months: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
+    timezone: 'All times in German time (Europe/Berlin)',
+    chooseDay: 'Please choose a day.',
+    noSlots: 'Unfortunately there are no free slots on this day.',
+    loading: 'Loading free slots …',
+    loadError: 'The free slots could not be loaded. Please try again later or write to us.',
+    formTitle: 'Your details',
+    change: 'Change',
+    name: 'Your name',
+    practice: 'Practice',
+    email: 'Email',
+    phone: 'Phone (optional)',
+    note: 'Anything you would like to tell us in advance? (optional)',
+    notePlaceholder: 'e.g. specialty, approximate number of calls per week',
+    privacy: 'I agree that my details are processed to arrange and hold the appointment. Details in the <a href="{{privacy}}">privacy policy</a>.',
+    noPatientData: 'Please do not enter any patient data.',
+    submit: 'Confirm booking',
+    sending: 'Booking …',
+    invalid: 'Please check the highlighted fields.',
+    taken: 'This slot was just taken. Please choose another one.',
+    tooMany: 'Too many attempts. Please try again later.',
+    failed: 'The booking did not work. Please try again or write to us.',
+    doneTitle: 'Your call is booked',
+    doneText: 'You will shortly receive a confirmation email with a calendar entry. We will send you the link to the video call before the appointment.',
+    back: 'Back to the home page',
+    noscript: 'Choosing a time requires JavaScript. Alternatively, send us an email:',
   },
   notFound: { title: 'Page not found', text: 'Sorry, this page does not exist.', back: 'Back to the home page' },
 }

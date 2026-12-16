@@ -47,6 +47,11 @@ const icons = {
   list: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
   tick: '<path d="M20 6 9 17l-5-5"/>',
+  calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  video: '<path d="m16 13 5.2 3.1a.5.5 0 0 0 .8-.4V8.3a.5.5 0 0 0-.8-.4L16 11"/><rect x="2" y="6" width="14" height="12" rx="2"/>',
+  left: '<path d="m15 18-6-6 6-6"/>',
+  right: '<path d="m9 18 6-6-6-6"/>',
   mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/>',
   globe: '<circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20"/>',
   logo: '<path d="M12 21s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 5.6-7 10-7 10z"/><path d="M8.5 12h2l1-2 1.5 4 1-2h1.5"/>',
@@ -80,7 +85,7 @@ function header(t, page) {
     <nav class="menu" aria-label="${esc(t.nav.menu)}">${items}</nav>
     <div class="top-actions">
       ${langSwitch(t, page)}
-      <a class="btn btn-primary btn-sm" href="${anchors}#kontakt">${esc(t.nav.cta)}</a>
+      <a class="btn btn-primary btn-sm" href="${t.paths.booking}">${esc(t.nav.cta)}</a>
     </div>
   </div>
 </header>`
@@ -130,6 +135,7 @@ ${alternates}
 <meta property="og:locale" content="${t.locale}">
 <meta name="theme-color" content="#12524d">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/nunito-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${cssHref}">
 ${jsHref ? `<script src="${jsHref}" defer></script>` : ''}
 </head>
@@ -204,7 +210,7 @@ function home(t) {
       <p class="price"><span class="amount">${fmt(pricing.platformFee)}</span> <span class="per">${esc(P.month)}</span></p>
       <p class="price-minutes"><span class="muted">${esc(P.plus)}</span> <strong>${fmt(pricing.perMinute, 2)}</strong> <span class="per">${esc(P.perMinute)}</span><br><span class="muted small">${esc(P.minutesLabel)}</span></p>
       <ul class="ticks">${P.features.map((f) => `<li>${icon('tick')}${esc(f)}</li>`).join('')}</ul>
-      <a class="btn btn-primary" href="#kontakt">${esc(P.choose)}</a>
+      <a class="btn btn-primary" href="${t.paths.booking}">${esc(P.choose)}</a>
     </article>
     <form class="card calc" id="rechner" data-lang="${t.locale.replace('_', '-')}" data-fee="${pricing.platformFee}" data-per-minute="${pricing.perMinute}" data-min-unit="${esc(P.calc.minutesUnit)}" aria-labelledby="calc-title">
       <h3 id="calc-title">${esc(P.calc.title)}</h3>
@@ -237,7 +243,10 @@ function home(t) {
         <p class="kicker">${esc(C.kicker)}</p>
         <h2>${esc(C.title)}</h2>
         <p class="lead">${esc(C.lead)}</p>
-        <a class="btn btn-primary btn-lg" href="${esc(mailto(t))}">${icon('mail')}${esc(C.button)}</a>
+        <div class="cta-buttons">
+          <a class="btn btn-primary btn-lg" href="${t.paths.booking}">${icon('calendar')}${esc(C.button)}</a>
+          <a class="btn btn-ghost btn-lg" href="${esc(mailto(t))}">${icon('mail')}${esc(C.mail)}</a>
+        </div>
         <p class="muted small">${esc(EMAIL)} · ${esc(C.hint)}</p>
       </div>
       <div class="cta-list">
@@ -256,7 +265,7 @@ function home(t) {
       <h1>${H.title}</h1>
       <p class="lead">${esc(H.lead)}</p>
       <div class="hero-cta">
-        <a class="btn btn-primary btn-lg" href="#kontakt">${esc(H.primary)}</a>
+        <a class="btn btn-primary btn-lg" href="${t.paths.booking}">${esc(H.primary)}</a>
         <a class="btn btn-ghost btn-lg" href="#pricing">${esc(H.secondary)}</a>
       </div>
       <ul class="hero-points">${H.points.map((p) => `<li>${icon('tick')}${esc(p)}</li>`).join('')}</ul>
@@ -270,6 +279,77 @@ ${section('security', t.security, security)}
 ${section('pricing', P, pricingHtml, 'section-tint')}
 ${section('faq', t.faq, faq)}
 ${contact}`
+}
+
+function bookingPage(t) {
+  const B = t.booking
+  // Texts for termin.js (read from a data attribute: no inline script, strict CSP).
+  const i18n = {
+    weekdays: B.weekdays, months: B.months, chooseDay: B.chooseDay, noSlots: B.noSlots, loading: B.loading,
+    loadError: B.loadError, invalid: B.invalid, taken: B.taken, tooMany: B.tooMany, failed: B.failed,
+    sending: B.sending, submit: B.submit, prev: B.prev, next: B.next,
+  }
+  const field = (id, label, type, opts = '') =>
+    `<label class="bf" for="bk-${id}"><span>${esc(label)}</span><input id="bk-${id}" name="${id}" type="${type}" ${opts}></label>`
+  return `<section class="book-hero">
+  <div class="wrap">
+    <h1>${esc(B.heading)}</h1>
+    <p class="lead">${esc(B.sub)}</p>
+  </div>
+</section>
+<section class="section book-section">
+  <div class="wrap book-grid">
+    <aside class="card book-info">
+      <div class="host">
+        <span class="avatar" aria-hidden="true">${esc(B.host.split(' ').map((w) => w[0]).join(''))}</span>
+        <div><p class="host-name">${esc(B.host)}</p><p class="muted small">${esc(B.team)}</p></div>
+      </div>
+      <h2>${esc(B.event)}</h2>
+      <ul class="book-meta">
+        <li>${icon('clock')}${esc(B.duration)}</li>
+        <li>${icon('video')}${esc(B.video)}</li>
+      </ul>
+      <h3>${esc(B.introTitle)}</h3>
+      ${B.intro.map((p) => `<p>${esc(p)}</p>`).join('\n      ')}
+      <p><strong>${esc(B.introCta)}</strong></p>
+    </aside>
+    <div class="card book-app" id="booking" data-lang="${t.lang}" data-i18n="${esc(JSON.stringify(i18n))}">
+      <noscript><p>${esc(B.noscript)} <a href="${esc(mailto(t))}">${esc(EMAIL)}</a></p></noscript>
+      <div class="bk-step" id="bk-pick" hidden>
+        <h2>${esc(B.pickDate)}</h2>
+        <div class="cal-head">
+          <button type="button" class="icon-btn" id="bk-prev" aria-label="${esc(B.prev)}">${icon('left')}</button>
+          <p class="cal-title" id="bk-month" aria-live="polite"></p>
+          <button type="button" class="icon-btn" id="bk-next" aria-label="${esc(B.next)}">${icon('right')}</button>
+        </div>
+        <div class="cal" id="bk-cal" role="grid"></div>
+        <p class="muted small tz">${icon('globe')}${esc(B.timezone)}</p>
+        <div class="slots" id="bk-slots" aria-live="polite"></div>
+      </div>
+      <form class="bk-step" id="bk-form" hidden novalidate>
+        <div class="bk-chosen"><span>${icon('calendar')}<strong id="bk-chosen"></strong></span><button type="button" class="link-btn" id="bk-change">${esc(B.change)}</button></div>
+        <h2>${esc(B.formTitle)}</h2>
+        ${field('name', B.name, 'text', 'required maxlength="100" autocomplete="name"')}
+        ${field('practice', B.practice, 'text', 'required maxlength="150" autocomplete="organization"')}
+        ${field('email', B.email, 'email', 'required maxlength="254" autocomplete="email"')}
+        ${field('phone', B.phone, 'tel', 'maxlength="40" autocomplete="tel"')}
+        <label class="bf" for="bk-note"><span>${esc(B.note)}</span><textarea id="bk-note" name="note" rows="3" maxlength="1000" placeholder="${esc(B.notePlaceholder)}"></textarea></label>
+        <label class="hp" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label>
+        <label class="check" for="bk-privacy"><input id="bk-privacy" name="privacy" type="checkbox" required><span>${B.privacy.replace('{{privacy}}', t.paths.privacy)}</span></label>
+        <p class="muted small">${esc(B.noPatientData)}</p>
+        <p class="bk-error" id="bk-error" role="alert" hidden></p>
+        <button class="btn btn-primary btn-lg" type="submit" id="bk-submit">${esc(B.submit)}</button>
+      </form>
+      <div class="bk-step bk-done" id="bk-done" hidden>
+        <span class="done-icon">${icon('tick')}</span>
+        <h2>${esc(B.doneTitle)}</h2>
+        <p class="done-when" id="bk-when"></p>
+        <p class="muted">${esc(B.doneText)}</p>
+        <a class="btn btn-ghost" href="${t.paths.home}">${esc(B.back)}</a>
+      </div>
+    </div>
+  </div>
+</section>`
 }
 
 const legal = (t, key) => `<section class="section legal">
@@ -292,6 +372,9 @@ export function build(outDir = join(here, 'dist')) {
   const jsName = `calc.${createHash('sha256').update(js).digest('hex').slice(0, 10)}.js`
   writeFileSync(join(outDir, 'assets', jsName), js)
   const jsHref = `/assets/${jsName}`
+  const bjs = readFileSync(join(here, 'termin.js'))
+  const bookingJs = `/assets/termin.${createHash('sha256').update(bjs).digest('hex').slice(0, 10)}.js`
+  writeFileSync(join(outDir, bookingJs), bjs)
   cpSync(join(here, 'static'), outDir, { recursive: true })
 
   const write = (path, html) => {
@@ -302,6 +385,7 @@ export function build(outDir = join(here, 'dist')) {
 
   for (const t of languages) {
     write(t.paths.home, layout(t, 'home', { ...t.meta, body: home(t), cssHref, jsHref }))
+    write(t.paths.booking, layout(t, 'booking', { title: t.booking.title, description: t.booking.description, body: bookingPage(t), cssHref, jsHref: bookingJs }))
     for (const key of ['imprint', 'privacy']) {
       write(
         t.paths[key],
@@ -322,11 +406,13 @@ export function build(outDir = join(here, 'dist')) {
     }),
   )
 
-  const urls = languages
-    .map(
-      (t) => `  <url><loc>${SITE_URL}${t.paths.home}</loc>${languages
-        .map((l) => `<xhtml:link rel="alternate" hreflang="${l.lang}" href="${SITE_URL}${l.paths.home}"/>`)
-        .join('')}</url>`,
+  const urls = ['home', 'booking']
+    .flatMap((page) =>
+      languages.map(
+        (t) => `  <url><loc>${SITE_URL}${t.paths[page]}</loc>${languages
+          .map((l) => `<xhtml:link rel="alternate" hreflang="${l.lang}" href="${SITE_URL}${l.paths[page]}"/>`)
+          .join('')}</url>`,
+      ),
     )
     .join('\n')
   write(

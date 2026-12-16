@@ -3,6 +3,7 @@
 #   api.arzthelfer.com, hooks.arzthelfer.com, call.tyeca.dev (prototype) -> api  127.0.0.1:8090
 #   app.arzthelfer.com                                                  -> web  127.0.0.1:8091
 #   arzthelfer.com (+ www.)  public website                              -> site 127.0.0.1:8092
+#   arzthelfer.com/booking/  intro-call booking                          -> booking 127.0.0.1:8093
 # HestiaCP templates for the host nginx: deploy/hestia/.
 # Run from the repo root:  docker compose -f deploy/docker-compose.nginx.yml --env-file .env up -d --build
 name: arzthelfer
@@ -72,5 +73,42 @@ services:
     ports:
       - "127.0.0.1:${SITE_HOST_PORT:-8092}:8080"
 
+  booking:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        APP: booking
+    restart: unless-stopped
+    # Only the variables it needs (no env_file: the Twilio/OpenAI keys stay out).
+    environment:
+      LISTEN_ADDR: ":8080"
+      METRICS_ADDR: "off"
+      BOOKING_DATA_FILE: /data/bookings.jsonl
+      BOOKING_HOST_NAME: ${BOOKING_HOST_NAME:-Hanna Bergen}
+      BOOKING_HOST_EMAIL: ${BOOKING_HOST_EMAIL:-kontakt@arzthelfer.com}
+      BOOKING_SITE_ORIGINS: ${BOOKING_SITE_ORIGINS:-https://arzthelfer.com,https://www.arzthelfer.com}
+      BOOKING_WEEKDAYS: ${BOOKING_WEEKDAYS:-1,2,3,4,5}
+      BOOKING_DAY_START: ${BOOKING_DAY_START:-09:00}
+      BOOKING_DAY_END: ${BOOKING_DAY_END:-17:00}
+      BOOKING_MIN_NOTICE: ${BOOKING_MIN_NOTICE:-12h}
+      BOOKING_BLOCKED_DATES: ${BOOKING_BLOCKED_DATES:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-Arzthelfer AI <kontakt@arzthelfer.com>}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    ports:
+      - "127.0.0.1:${BOOKING_HOST_PORT:-8093}:8080"
+    volumes:
+      - bookingdata:/data
+
 volumes:
   calldata:
+  bookingdata:

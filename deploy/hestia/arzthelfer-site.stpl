@@ -4,8 +4,8 @@
 #=========================================================================#
 
 # <domain> (and www.<domain>): the public website, static pages.
-# Upstream: site container 127.0.0.1:8092. Security headers (CSP etc.) come
-# from the container (deploy/nginx/site.conf).
+# Upstreams: site container 127.0.0.1:8092 (pages; security headers such as CSP
+# come from deploy/nginx/site.conf), booking container 127.0.0.1:8093 (/booking/).
 server {
 	listen      %ip%:%proxy_ssl_port% ssl;
 	server_name %domain_idn% %alias_idn%;
@@ -23,20 +23,29 @@ server {
 		return 301 https://%domain_idn%$request_uri;
 	}
 
-	# Static pages only: no uploads, no other methods.
+	proxy_http_version 1.1;
+	proxy_set_header Host              $host;
+	proxy_set_header X-Real-IP         $remote_addr;
+	proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+	proxy_set_header X-Forwarded-Proto $scheme;
+	proxy_set_header Connection        "";
+	proxy_read_timeout 15s;
 	client_max_body_size 16k;
-	if ($request_method !~ ^(GET|HEAD)$) {
-		return 405;
+
+	# Booking of intro calls (booking container 127.0.0.1:8093):
+	# GET /booking/slots, POST /booking/bookings.
+	location /booking/ {
+		limit_except GET POST {
+			deny all;
+		}
+		proxy_pass http://127.0.0.1:8093;
 	}
 
+	# Static pages only: GET and HEAD.
 	location / {
-		proxy_http_version 1.1;
-		proxy_set_header Host              $host;
-		proxy_set_header X-Real-IP         $remote_addr;
-		proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
-		proxy_set_header X-Forwarded-Proto $scheme;
-		proxy_set_header Connection        "";
-		proxy_read_timeout 15s;
+		limit_except GET {
+			deny all;
+		}
 		proxy_pass http://127.0.0.1:8092;
 	}
 

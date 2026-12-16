@@ -15,6 +15,16 @@ test('every language has exactly the same keys and list lengths as German', () =
   for (const t of rest) assert.deepEqual(shape(t), shape(de), `language ${t.lang}`)
 })
 
+test('booking page: form fields match the booking API', () => {
+  const out = build(mkdtempSync(join(tmpdir(), 'site-')))
+  for (const t of languages) {
+    const html = readFileSync(join(out, t.paths.booking, 'index.html'), 'utf8')
+    for (const n of ['name', 'practice', 'email', 'phone', 'note', 'privacy', 'website']) assert.match(html, new RegExp(`name="${n}"`), `${t.lang}: field ${n}`)
+    assert.match(html, /data-i18n="\{/)
+    assert.match(html, /\/assets\/termin\.[0-9a-f]+\.js/)
+  }
+})
+
 test('estimate follows the price config', () => {
   const e = estimate(400, 2)
   assert.equal(e.minutes, 800)
@@ -41,9 +51,10 @@ test('build: pages exist, internal links resolve, no external resources', () => 
       const target = join(out, href.endsWith('/') ? `${href}index.html` : href)
       assert.ok(existsSync(target), `${f}: broken link ${href}`)
     }
-    for (const [, id] of html.matchAll(/href="(?:\/[^"#]*)?#([^"]+)"/g)) {
-      if (!html.includes(`id="${id}"`) && !f.match(/(impressum|datenschutz|imprint|privacy|404)/)) assert.fail(`${f}: missing anchor #${id}`)
+    for (const [, path, id] of html.matchAll(/href="(\/[^"#]*)?#([^"]+)"/g)) {
+      const page = path ? readFileSync(join(out, path.endsWith('/') ? `${path}index.html` : path), 'utf8') : html
+      assert.ok(page.includes(`id="${id}"`), `${f}: missing anchor ${path || ''}#${id}`)
     }
-    assert.doesNotMatch(html, /<script(?![^>]*src="\/assets\/calc\.)/, `${f}: inline script`)
+    assert.doesNotMatch(html, /<script(?![^>]*src="\/assets\/(calc|termin)\.[0-9a-f]+\.js")/, `${f}: inline script`)
   }
 })

@@ -184,22 +184,41 @@ sudo bash deploy/hestia/install.sh
 
 ### Сайт arzthelfer.com
 
-Публичный сайт для врачей: немецкий (главная, `https://arzthelfer.com/`) и английский (`/en/`), разделы «что делает», «как работает», безопасность, тарифы с калькулятором стоимости, FAQ, запрос демо, Impressum и Datenschutz (пока заглушки, заполнить до запуска). Исходники в `apps/site/`, сборка без зависимостей (`node apps/site/build.mjs`), трекинга и cookies нет, внешних шрифтов и скриптов нет.
+Публичный сайт для врачей: немецкий (главная, `https://arzthelfer.com/`) и английский (`/en/`), разделы «что делает», «как работает», безопасность, тарифы с калькулятором стоимости, FAQ, запрос демо, Impressum и Datenschutz (пока заглушки, заполнить до запуска). Исходники в `apps/site/`, сборка без зависимостей (`node apps/site/build.mjs`), трекинга и cookies нет, внешних скриптов нет. Шрифт Nunito (лицензия SIL OFL) лежит на нашем сервере в `apps/site/static/fonts/`, Google Fonts не используется.
 
 - **Цены** меняются в одном файле: `apps/site/pricing.mjs` (абонплата и цена минуты, без НДС). Тексты, карточка тарифа и калькулятор берут цифры оттуда.
 - **Тексты**: `apps/site/content/de.mjs` и `en.mjs`. Новый язык: скопировать `en.mjs`, перевести, добавить в список `languages` в `build.mjs`. Тест (`node --test apps/site/site.test.mjs`) не даст собрать сайт, если в каком-то языке не хватает текста или битая ссылка.
 - **Почта для заявок** (`kontakt@arzthelfer.com` по умолчанию): `SITE_CONTACT_EMAIL=...` в `.env`. Ящик нужно создать в HestiaCP (Mail).
 
-Выкладка: контейнер `site` слушает `127.0.0.1:8092`, скрипт переключает в Hestia корневой домен (и `www.`, он перенаправляется на `arzthelfer.com`) на этот контейнер:
+**Запись на звонок** (`/termin/`, `/en/book/`): календарь со свободными слотами и форма. Работает свой сервис `booking` (`apps/booking`, `internal/modules/booking`), без Calendly и других внешних сервисов. Слоты: по будням 09:00–17:00 по Берлину, 30 минут, не раньше чем через 12 часов, на 30 дней вперёд, без общенемецких праздников. Один слот нельзя занять дважды. Брони лежат в файле на томе `bookingdata` и удаляются через 30 дней после встречи. После брони гость получает письмо-подтверждение с файлом для календаря, а `BOOKING_HOST_EMAIL` получает письмо о новой встрече (ответ на него уходит гостю). Ссылку на видеозвонок нужно отправить гостю вручную.
+
+Настройки в `.env` (все необязательные):
+
+```
+BOOKING_HOST_NAME=Hanna Bergen
+BOOKING_HOST_EMAIL=kontakt@arzthelfer.com
+BOOKING_DAY_START=09:00
+BOOKING_DAY_END=17:00
+BOOKING_BLOCKED_DATES=2026-12-24,2026-12-31     # отпуск и выходные дни
+SMTP_HOST=mail.arzthelfer.com                   # почтовый сервер (Hestia: Mail)
+SMTP_PORT=587
+SMTP_USER=kontakt@arzthelfer.com
+SMTP_PASSWORD=пароль-ящика
+SMTP_FROM=Arzthelfer AI <kontakt@arzthelfer.com>
+```
+
+Без `SMTP_HOST` брони сохраняются, но письма никто не получает. Посмотреть все брони: `sudo docker run --rm -v arzthelfer_bookingdata:/d:ro alpine cat /d/bookings.jsonl`.
+
+Выкладка: контейнер `site` слушает `127.0.0.1:8092`, `booking` слушает `127.0.0.1:8093`, скрипт переключает в Hestia корневой домен (и `www.`, он перенаправляется на `arzthelfer.com`) на них:
 
 ```bash
 cd /opt/arzthelfer
 git pull
-sudo docker compose -f deploy/docker-compose.nginx.yml --env-file .env up -d --build site
+sudo docker compose -f deploy/docker-compose.nginx.yml --env-file .env up -d --build site booking
 sudo bash deploy/hestia/install-site.sh
 ```
 
-Обновить сайт после правок: `git pull` и снова команда `up -d --build site`. Вернуть домен на обычный шаблон Hestia: `sudo /usr/local/hestia/bin/v-change-web-domain-proxy-tpl <пользователь> arzthelfer.com default`.
+Обновить сайт после правок: `git pull` и снова команда `up -d --build site booking`. Вернуть домен на обычный шаблон Hestia: `sudo /usr/local/hestia/bin/v-change-web-domain-proxy-tpl <пользователь> arzthelfer.com default`.
 
 ### Вариант Б: чистый VPS с Traefik
 
@@ -320,7 +339,8 @@ apps/
   scheduler/  находит задачи, которым пора звонить, и ставит их в очередь
   migrate/    применяет миграции базы данных (запускается один раз на релиз)
   web/        веб-панель практики (React + TypeScript + Vite): вход, Dashboard, Aufgaben, Anrufe, Patienten, Szenarien
-  site/       публичный сайт arzthelfer.com (DE/EN, тарифы с калькулятором), статика без зависимостей
+  site/       публичный сайт arzthelfer.com (DE/EN, тарифы с калькулятором, страница записи), статика без зависимостей
+  booking/    запись на ознакомительный звонок с сайта (свободные слоты, брони, письма с .ics)
 internal/
   platform/   общая основа всех сервисов
     app/ env/ logging/ telemetry/ health/ httpserver/
