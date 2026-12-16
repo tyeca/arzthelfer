@@ -176,7 +176,7 @@ sudo docker compose -f deploy/docker-compose.nginx.yml --env-file .env up -d --b
 sudo bash deploy/hestia/install.sh
 ```
 
-**Режим панели.** Пока api с PostgreSQL не запущен на сервере, панель собирается в демо-режиме (`WEB_API_MODE=demo`, по умолчанию): все пациенты и разговоры выдуманы и живут только в браузере, звонков нет. Вход: `demo@praxis-sommer.example` / `demo2026` (подсказка есть на странице входа). Новый «звонок» в демо завершается сам примерно через 8 секунд с расшифровкой. Когда api будет готов, впишите `WEB_API_MODE=http` в `.env` и пересоберите `web`. Контракт панели и api: [docs/api-panel-v1.md](docs/api-panel-v1.md).
+**Режим панели.** Пока api с PostgreSQL не запущен на сервере, панель собирается в демо-режиме (`WEB_API_MODE=demo`, по умолчанию): все пациенты и разговоры выдуманы и живут только в браузере, звонков нет. Вход: `demo@praxis-sommer.example` / `demo2026` (подсказка есть на странице входа). Новый «звонок» в демо завершается сам примерно через 8 секунд с расшифровкой. Когда api с PostgreSQL запущен (PR #12), впишите `WEB_API_MODE=http` в `.env` и пересоберите `web`: панель начнёт работать с настоящими данными, вход — логин из `admin seed-demo`. Контракт панели и api: [docs/api-panel-v1.md](docs/api-panel-v1.md).
 
 Шаблоны лежат в `deploy/hestia/` и копируются в `/usr/local/hestia/data/templates/web/nginx/`. Hestia сама продлевает сертификаты. Вернуть поддомен на обычный шаблон: `sudo /usr/local/hestia/bin/v-change-web-domain-proxy-tpl <пользователь> api.arzthelfer.com default`.
 
