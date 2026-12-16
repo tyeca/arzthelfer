@@ -26,8 +26,10 @@ test('booking page: form fields match the booking API', () => {
   }
 })
 
-test('hosts on the page match BOOKING_HOSTS of the booking service', () => {
-  const compose = readFileSync(new URL('../../deploy/docker-compose.nginx.yml', import.meta.url), 'utf8')
+// The Docker build copies only apps/site; the CI job "site" runs this with the whole repo.
+const composeFile = new URL('../../deploy/docker-compose.nginx.yml', import.meta.url)
+test('hosts on the page match BOOKING_HOSTS of the booking service', { skip: !existsSync(composeFile) && 'compose file not in this build context' }, () => {
+  const compose = readFileSync(composeFile, 'utf8')
   const spec = compose.match(/BOOKING_HOSTS: "([^"]+)"/)[1]
   const service = spec.split(';').map((item) => {
     const [id, rest] = item.split('=')
