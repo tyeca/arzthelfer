@@ -135,6 +135,7 @@ ${alternates}
 <meta property="og:locale" content="${t.locale}">
 <meta name="theme-color" content="#12524d">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/nunito-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${cssHref}">
 ${jsHref ? `<script src="${jsHref}" defer></script>` : ''}
 </head>
