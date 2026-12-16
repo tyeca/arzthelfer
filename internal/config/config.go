@@ -17,7 +17,6 @@ type Config struct {
 	// "https://hooks.arzthelfer.com" (paths /twilio/status and /openai).
 	// Empty = the legacy PUBLIC_BASE_URL/webhooks/... paths.
 	HooksBaseURL string
-	AdminToken   string // bearer token for /api/*
 
 	// Twilio
 	TwilioAccountSID string
@@ -42,15 +41,13 @@ type Config struct {
 	MaxCallDuration time.Duration
 	Location        *time.Location
 
-	ResultsFile string
-
 	// LogCallContent writes what the assistant and the callee said (and the
 	// call summary) to the logs. Off by default: transcripts may contain
 	// health data and must not end up in log storage in production.
-	// Transcripts are always available through GET /api/calls/{id}.
+	// Transcripts are stored encrypted and shown in the panel (GET /v1/calls/{id}).
 	LogCallContent bool
 
-	// APIRateLimit is the number of /api requests per minute per client IP.
+	// APIRateLimit is the number of /v1 requests per minute per client IP.
 	APIRateLimit int
 }
 
@@ -60,7 +57,6 @@ func Load(r *env.Reader) (*Config, error) {
 	c := &Config{
 		PublicBaseURL:       strings.TrimRight(r.Required("PUBLIC_BASE_URL"), "/"),
 		HooksBaseURL:        strings.TrimRight(r.String("HOOKS_BASE_URL", ""), "/"),
-		AdminToken:          r.RequiredSecret("ADMIN_TOKEN"),
 		TwilioAccountSID:    r.Required("TWILIO_ACCOUNT_SID"),
 		TwilioAuthToken:     r.RequiredSecret("TWILIO_AUTH_TOKEN"),
 		TwilioFromNumber:    r.Required("TWILIO_FROM_NUMBER"),
@@ -73,13 +69,12 @@ func Load(r *env.Reader) (*Config, error) {
 		RealtimeModel:       r.String("OPENAI_REALTIME_MODEL", "gpt-realtime-2.1"),
 		RealtimeVoice:       r.String("OPENAI_REALTIME_VOICE", "marin"),
 		TranscriptionModel:  r.String("OPENAI_TRANSCRIPTION_MODEL", "gpt-transcribe"),
-		ResultsFile:         r.String("RESULTS_FILE", "/data/calls.jsonl"),
 		AllowedNumbers:      r.List("ALLOWED_NUMBERS"),
 		CallHourFrom:        r.Int("CALL_HOUR_FROM", 8),
 		CallHourTo:          r.Int("CALL_HOUR_TO", 20),
 		MaxCallDuration:     time.Duration(r.Int("MAX_CALL_SECONDS", 240)) * time.Second,
 		LogCallContent:      r.Bool("LOG_CALL_CONTENT", false),
-		APIRateLimit:        r.Int("API_RATE_LIMIT_PER_MINUTE", 60),
+		APIRateLimit:        r.Int("API_RATE_LIMIT_PER_MINUTE", 300),
 	}
 	if c.TranscriptionModel == "off" {
 		c.TranscriptionModel = ""
@@ -91,9 +86,6 @@ func Load(r *env.Reader) (*Config, error) {
 	}
 	c.Location = loc
 
-	if c.AdminToken != "" && len(c.AdminToken) < 24 {
-		r.Fail("ADMIN_TOKEN must be at least 24 characters")
-	}
 	if c.OpenAIProjectID != "" && !strings.HasPrefix(c.OpenAIProjectID, "proj_") {
 		r.Fail("OPENAI_PROJECT_ID must start with proj_")
 	}

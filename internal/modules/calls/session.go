@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/tyeca/arzthelfer/internal/modules/scenarios"
+	"github.com/tyeca/arzthelfer/internal/modules/tasks"
 	"github.com/tyeca/arzthelfer/internal/modules/voiceai/openai"
 )
 
@@ -14,12 +16,24 @@ import (
 // after the model finished generating it, before hanging up.
 const goodbyeGrace = 5 * time.Second
 
+// session is the state of one live conversation.
+type session struct {
+	identityConfirmed bool
+	messageSpoken     bool // message scenario: the message response completed
+	deliveryPending   bool // we asked the model to say the message
+	outcomeSaved      bool
+	transcript        []tasks.TranscriptLine
+}
+
 // runSideband attaches to the live call, makes the assistant speak first,
 // collects transcripts and the structured outcome, and hangs up at the end.
-func (s *Service) runSideband(ref, callID string) {
-	log := s.log.With("ref", ref, "openai_call_id", callID)
+func (s *Service) runSideband(cc tasks.CallContext, callID string) {
+	log := s.log.With("attempt_id", cc.AttemptID, "task_id", cc.TaskID, "openai_call_id", callID)
 	ctx, cancel := context.WithTimeout(context.Background(), s.cfg.MaxCallDuration+30*time.Second)
 	defer cancel()
+
+	st := &session{}
+	defer s.closeAttempt(cc, st, log)
 
 	sb, err := s.openai.DialSideband(ctx, callID)
 	if err != nil {
@@ -41,12 +55,6 @@ func (s *Service) runSideband(ref, callID string) {
 	})
 	defer maxTimer.Stop()
 
-	call, _ := s.store.Get(ref)
-	req := call.Request
-	outcomeSaved := false
-	identityConfirmed := false
-	messageSpoken := false   // message scenario: the message response completed
-	deliveryPending := false // we asked the model to say the message
 	var hangupTimer *time.Timer
 	defer func() {
 		if hangupTimer != nil {
@@ -60,79 +68,33 @@ func (s *Service) runSideband(ref, callID string) {
 			if !errors.Is(err, context.Canceled) {
 				log.Info("sideband closed", "err", err)
 			}
-			break
+			return
 		}
 		switch ev.Type {
 		case "response.output_audio_transcript.done":
-			s.addTranscript(ref, "assistant", ev.Transcript)
+			st.add("assistant", ev.Transcript)
 			s.logContent(log, "assistant said", "text", ev.Transcript)
 
 		case "conversation.item.input_audio_transcription.completed":
-			s.addTranscript(ref, "patient", ev.Transcript)
+			st.add("patient", ev.Transcript)
 			s.logContent(log, "patient said", "text", ev.Transcript)
 
 		case "response.function_call_arguments.done":
-			switch ev.Name {
-			case identityToolName:
-				// The person confirmed their identity: make the assistant say the
-				// message now, verbatim, in a response we control.
-				identityConfirmed = true
-				sendToolOutput(ctx, sb, ev.CallID, map[string]any{"ok": true})
-				if req.Scenario == ScenarioMessage && !messageSpoken {
-					deliveryPending = true
-					_ = sb.Send(ctx, deliverMessageResponse(req))
-				} else {
-					_ = sb.Send(ctx, map[string]any{"type": "response.create"})
-				}
-
-			case outcomeToolName:
-				var res Result
-				if err := json.Unmarshal([]byte(ev.Arguments), &res); err != nil || res.Outcome == "" {
-					log.Error("bad tool arguments", "err", err)
-					s.logContent(log, "bad tool arguments", "args", ev.Arguments)
-					sendToolOutput(ctx, sb, ev.CallID, map[string]any{"ok": false, "error": "invalid arguments"})
-					_ = sb.Send(ctx, map[string]any{"type": "response.create"})
-					continue
-				}
-				if req.Scenario == ScenarioMessage && res.Outcome == OutcomeMessageDelivered && !messageSpoken {
-					// The model claimed delivery without saying the message: refuse
-					// and deliver it now instead of hanging up.
-					log.Warn("message_delivered before the message was spoken, delivering now")
-					sendToolOutput(ctx, sb, ev.CallID, map[string]any{"ok": false, "error": "Die Botschaft wurde noch nicht gesagt. Sie wird jetzt überbracht."})
-					deliveryPending = true
-					_ = sb.Send(ctx, deliverMessageResponse(req))
-					continue
-				}
-				if identityConfirmed {
-					res.PatientVerified = true
-				}
-				outcomeSaved = true
-				s.store.Update(ref, func(c *Call) { c.Result = &res })
-				log.Info("outcome saved", "outcome", res.Outcome, "verified", res.PatientVerified)
-				s.logContent(log, "outcome summary", "summary", res.Summary)
-				sendToolOutput(ctx, sb, ev.CallID, map[string]any{"ok": true})
-				_ = sb.Send(ctx, map[string]any{
-					"type":     "response.create",
-					"response": map[string]any{"instructions": "Verabschiede dich jetzt in einem kurzen Satz. Keine weiteren Fragen."},
-				})
-
-			default:
-				log.Warn("unknown tool call", "name", ev.Name)
-			}
+			s.handleTool(ctx, sb, cc, st, ev, log)
 
 		case "response.done":
 			done := parseResponseDone(ev.Raw)
-			if deliveryPending && !done.hasToolCall {
-				deliveryPending = false
+			if st.deliveryPending && !done.hasToolCall {
+				st.deliveryPending = false
 				if done.status == "completed" {
-					messageSpoken = true
+					st.messageSpoken = true
 					log.Info("message spoken")
 				} else {
 					log.Warn("message response not completed", "status", done.status)
 				}
 			}
 			// After the outcome is stored, the next finished response is the goodbye.
-			if outcomeSaved && hangupTimer == nil && !done.hasToolCall {
+			if st.outcomeSaved && hangupTimer == nil && !done.hasToolCall {
 				hangupTimer = time.AfterFunc(goodbyeGrace, func() { s.hangup(callID) })
 			}
 
@@ -142,11 +104,88 @@ func (s *Service) runSideband(ref, callID string) {
 			}
 		}
 	}
-	// The SIP call is over (or we lost the sideband). Twilio's "completed"
-	// callback finishes the record; this covers the case it never arrives.
-	time.AfterFunc(30*time.Second, func() {
-		s.finish(ref, StatusDone, &Result{Outcome: OutcomeNoResult}, "")
-	})
+}
+
+func (s *Service) handleTool(ctx context.Context, sb *openai.Sideband, cc tasks.CallContext, st *session, ev *openai.ServerEvent, log *slog.Logger) {
+	switch ev.Name {
+	case identityToolName:
+		// The person confirmed their identity: make the assistant say the
+		// message now, verbatim, in a response we control.
+		st.identityConfirmed = true
+		sendToolOutput(ctx, sb, ev.CallID, map[string]any{"ok": true})
+		if cc.Scenario.Kind == scenarios.KindMessage && !st.messageSpoken {
+			st.deliveryPending = true
+			_ = sb.Send(ctx, deliverMessageResponse(cc.Message))
+		} else {
+			_ = sb.Send(ctx, map[string]any{"type": "response.create"})
+		}
+
+	case outcomeToolName:
+		var res tasks.Result
+		if err := json.Unmarshal([]byte(ev.Arguments), &res); err != nil || !validOutcome(cc.Scenario.Kind, res.Outcome) {
+			log.Error("bad tool arguments", "err", err, "outcome", res.Outcome)
+			s.logContent(log, "bad tool arguments", "args", ev.Arguments)
+			sendToolOutput(ctx, sb, ev.CallID, map[string]any{"ok": false, "error": "invalid arguments"})
+			_ = sb.Send(ctx, map[string]any{"type": "response.create"})
+			return
+		}
+		if cc.Scenario.Kind == scenarios.KindMessage && res.Outcome == scenarios.OutcomeMessageDelivered && !st.messageSpoken {
+			// The model claimed delivery without saying the message: refuse
+			// and deliver it now instead of hanging up.
+			log.Warn("message_delivered before the message was spoken, delivering now")
+			sendToolOutput(ctx, sb, ev.CallID, map[string]any{"ok": false, "error": "Die Nachricht wurde noch nicht gesagt. Sie wird jetzt überbracht."})
+			st.deliveryPending = true
+			_ = sb.Send(ctx, deliverMessageResponse(cc.Message))
+			return
+		}
+		if st.identityConfirmed {
+			res.PatientVerified = true
+		}
+		res.Summary = truncateRunes(res.Summary, 1000)
+		res.CallbackWish = truncateRunes(res.CallbackWish, 300)
+		if err := s.engine.SaveResult(context.WithoutCancel(ctx), cc.TenantID, cc.AttemptID, res); err != nil {
+			log.Error("save result", "err", err)
+		}
+		st.outcomeSaved = true
+		log.Info("outcome saved", "outcome", res.Outcome, "verified", res.PatientVerified)
+		s.logContent(log, "outcome summary", "summary", res.Summary)
+		sendToolOutput(ctx, sb, ev.CallID, map[string]any{"ok": true})
+		_ = sb.Send(ctx, map[string]any{
+			"type":     "response.create",
+			"response": map[string]any{"instructions": "Verabschiede dich jetzt in einem kurzen Satz. Keine weiteren Fragen."},
+		})
+
+	default:
+		log.Warn("unknown tool call", "name", ev.Name)
+	}
+}
+
+// closeAttempt stores the transcript and ends the attempt; the engine keeps
+// an outcome the assistant already reported.
+func (s *Service) closeAttempt(cc tasks.CallContext, st *session, log *slog.Logger) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := s.engine.SaveTranscript(ctx, cc.TenantID, cc.AttemptID, st.transcript); err != nil {
+		log.Error("save transcript", "err", err)
+	}
+	if _, err := s.engine.Finish(ctx, cc.TenantID, cc.AttemptID, tasks.AttemptCompleted, scenarios.OutcomeNoResult, "", false); err != nil {
+		log.Error("finish attempt", "err", err)
+	}
+}
+
+func (st *session) add(role, text string) {
+	if text == "" || len(st.transcript) >= 500 {
+		return
+	}
+	st.transcript = append(st.transcript, tasks.TranscriptLine{Role: role, Text: truncateRunes(text, 2000), At: time.Now().UTC()})
+}
+
+func truncateRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
 }
 
 // logContent logs conversation content only when LOG_CALL_CONTENT=true
@@ -192,15 +231,6 @@ func sendToolOutput(ctx context.Context, sb *openai.Sideband, callID string, out
 	_ = sb.Send(ctx, map[string]any{
 		"type": "conversation.item.create",
 		"item": map[string]any{"type": "function_call_output", "call_id": callID, "output": string(b)},
-	})
-}
-
-func (s *Service) addTranscript(ref, role, text string) {
-	if text == "" {
-		return
-	}
-	s.store.Update(ref, func(c *Call) {
-		c.Transcript = append(c.Transcript, TranscriptLine{Role: role, Text: text, At: time.Now().UTC()})
 	})
 }
 

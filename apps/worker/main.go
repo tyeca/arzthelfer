@@ -1,4 +1,6 @@
-// Command worker executes queued jobs (call attempts) from Redis.
+// Command worker executes queued jobs from Redis: for a due call task it
+// checks consent, number and calling window again, creates the attempt and
+// places the call. The conversation then runs in the api (webhooks).
 package main
 
 import (
@@ -6,10 +8,15 @@ import (
 	"errors"
 	"os"
 	"time"
+	_ "time/tzdata" // practice time zones in a minimal container
 
+	"github.com/tyeca/arzthelfer/internal/config"
+	"github.com/tyeca/arzthelfer/internal/modules/calls"
 	"github.com/tyeca/arzthelfer/internal/modules/tasks"
+	"github.com/tyeca/arzthelfer/internal/modules/telephony/twilio"
 	"github.com/tyeca/arzthelfer/internal/platform/app"
 	"github.com/tyeca/arzthelfer/internal/platform/database"
+	"github.com/tyeca/arzthelfer/internal/platform/fieldcrypto"
 	"github.com/tyeca/arzthelfer/internal/platform/httpserver"
 	"github.com/tyeca/arzthelfer/internal/platform/queue"
 	"github.com/tyeca/arzthelfer/internal/platform/redisclient"
@@ -23,6 +30,11 @@ func run(ctx context.Context, a *app.App) error {
 	concurrency := a.Env.Int("WORKER_CONCURRENCY", 8)
 	jobTimeout := a.Env.Duration("WORKER_JOB_TIMEOUT", 6*time.Minute)
 	httpCfg := httpserver.LoadConfig(a.Env, ":8080")
+	keys := fieldcrypto.FromEnv(a.Env)
+	cfg, err := config.Load(a.Env)
+	if err != nil {
+		return err
+	}
 	if err := a.Env.Err(); err != nil {
 		return err
 	}
@@ -42,7 +54,10 @@ func run(ctx context.Context, a *app.App) error {
 	a.Health.Add("schema", database.SchemaCheck(db))
 	a.Health.Add("redis", func(ctx context.Context) error { return rdb.Ping(ctx).Err() })
 
-	exec := &tasks.Executor{DB: db, Log: a.Log}
+	engine := &tasks.Engine{DB: db, Keys: keys, Log: a.Log, Rules: tasks.Rules{
+		AllowedNumbers: cfg.AllowedNumbers, CallHourFrom: cfg.CallHourFrom, CallHourTo: cfg.CallHourTo,
+	}}
+	exec := &tasks.Executor{Engine: engine, Dialer: calls.NewDialer(cfg, twilio.New(cfg.TwilioAccountSID, cfg.TwilioAuthToken)), Log: a.Log}
 	handlers := map[string]queue.Handler{tasks.JobCallTask: exec.Handle}
 	dispatch := func(ctx context.Context, job queue.Job) error {
 		h, ok := handlers[job.Type]

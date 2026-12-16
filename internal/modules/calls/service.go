@@ -1,195 +1,147 @@
+// Package calls runs the phone conversation of a call attempt:
+// worker dials (Twilio) -> SIP to OpenAI -> api accepts with the scenario
+// prompt -> sideband collects the structured result and transcript ->
+// tasks.Engine stores it and decides retries / staff hand-off.
+//
+// All state lives in PostgreSQL (via tasks.Engine), so the api can run as
+// several replicas and survive restarts between dialing and answering.
 package calls
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
-	"regexp"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/tyeca/arzthelfer/internal/config"
+	"github.com/tyeca/arzthelfer/internal/modules/scenarios"
+	"github.com/tyeca/arzthelfer/internal/modules/tasks"
 	"github.com/tyeca/arzthelfer/internal/modules/telephony/twilio"
 	"github.com/tyeca/arzthelfer/internal/modules/voiceai/openai"
 )
 
-// CallRefHeader carries our call ID from Twilio through SIP to OpenAI.
+// CallRefHeader carries our call reference from Twilio through SIP to OpenAI.
 const CallRefHeader = "X-Call-Ref"
 
-var (
-	ErrNotGerman      = errors.New("only German numbers (+49...) are allowed")
-	ErrNotAllowed     = errors.New("number is not in ALLOWED_NUMBERS")
-	ErrOutsideHours   = errors.New("outside allowed calling hours")
-	ErrInvalidRequest = errors.New("invalid request")
-	ErrShuttingDown   = errors.New("service is shutting down, try again shortly")
+// ErrShuttingDown: the api is draining for a restart.
+var ErrShuttingDown = errors.New("service is shutting down, try again shortly")
 
-	// +49 followed by 6..13 digits, no leading 0 after the country code.
-	germanE164 = regexp.MustCompile(`^\+49[1-9][0-9]{5,12}$`)
-)
-
-type Service struct {
+// Dialer places outbound calls through Twilio into OpenAI's SIP endpoint.
+// The worker uses it; it implements tasks.Dialer.
+type Dialer struct {
 	cfg    *config.Config
-	store  *Store
 	twilio *twilio.Client
-	openai *openai.Client
-	log    *slog.Logger
-
-	seenMu   sync.Mutex
-	seenHook map[string]time.Time // OpenAI webhook-id -> received at (dedup)
-
-	draining atomic.Bool    // set on shutdown: no new calls
-	active   sync.WaitGroup // live call sessions (sideband goroutines)
 }
 
-func NewService(cfg *config.Config, store *Store, tw *twilio.Client, oa *openai.Client, log *slog.Logger) *Service {
-	return &Service{cfg: cfg, store: store, twilio: tw, openai: oa, log: log, seenHook: map[string]time.Time{}}
-}
+// NewDialer returns a Twilio dialer.
+func NewDialer(cfg *config.Config, tw *twilio.Client) *Dialer { return &Dialer{cfg: cfg, twilio: tw} }
 
-func (s *Service) Get(id string) (Call, bool) { return s.store.Get(id) }
-
-func (s *Service) validate(r Request, now time.Time) error {
-	if !germanE164.MatchString(r.To) {
-		return ErrNotGerman
-	}
-	if len(s.cfg.AllowedNumbers) > 0 && !slices.Contains(s.cfg.AllowedNumbers, r.To) {
-		return ErrNotAllowed
-	}
-	if strings.TrimSpace(r.PatientName) == "" {
-		return fmt.Errorf("%w: patient_name is required", ErrInvalidRequest)
-	}
-	switch r.Scenario {
-	case "", ScenarioReminder:
-		if strings.TrimSpace(r.PracticeName) == "" || r.AppointmentAt.IsZero() {
-			return fmt.Errorf("%w: practice_name and appointment_at are required", ErrInvalidRequest)
+// Dial starts the call.
+func (d *Dialer) Dial(ctx context.Context, ref, to string) (string, error) {
+	tc, err := d.twilio.CreateCall(ctx, twilio.CreateCallParams{
+		To:             to,
+		From:           d.cfg.TwilioFromNumber,
+		TwiML:          twilio.SIPDialTwiML(d.sipURI(ref)),
+		StatusCallback: d.statusURL(ref),
+		Timeout:        30,
+		TimeLimit:      int(d.cfg.MaxCallDuration / time.Second),
+	})
+	if err != nil {
+		var api *twilio.APIError
+		if errors.As(err, &api) && api.Permanent() {
+			return "", &tasks.PermanentDialError{Code: fmt.Sprintf("twilio_%d", api.Code)}
 		}
-	case ScenarioMessage:
-		if m := strings.TrimSpace(r.Message); m == "" || len(m) > 1000 {
-			return fmt.Errorf("%w: message is required (max 1000 characters)", ErrInvalidRequest)
-		}
-	default:
-		return fmt.Errorf("%w: unknown scenario %q", ErrInvalidRequest, r.Scenario)
+		return "", err
 	}
-	if h := now.In(s.cfg.Location).Hour(); h < s.cfg.CallHourFrom || h >= s.cfg.CallHourTo {
-		return fmt.Errorf("%w (%02d:00-%02d:00 %s)", ErrOutsideHours, s.cfg.CallHourFrom, s.cfg.CallHourTo, s.cfg.Location)
-	}
-	return nil
+	return tc.SID, nil
 }
 
-// sipURI builds the SIP target for Twilio <Dial><Sip>:
-// TLS signalling (optionally SRTP media and a Twilio edge) and our call reference as X-header.
-func (s *Service) sipURI(ref string) string {
-	u := fmt.Sprintf("sip:%s@%s;transport=tls", s.cfg.OpenAIProjectID, s.cfg.OpenAISIPHost)
-	if s.cfg.TwilioSIPSecure {
+// sipURI builds the SIP target for Twilio <Dial><Sip>: TLS signalling
+// (optionally SRTP media and a Twilio edge) and our reference as X-header.
+func (d *Dialer) sipURI(ref string) string {
+	u := fmt.Sprintf("sip:%s@%s;transport=tls", d.cfg.OpenAIProjectID, d.cfg.OpenAISIPHost)
+	if d.cfg.TwilioSIPSecure {
 		u += ";secure=true"
 	}
-	if s.cfg.TwilioSIPEdge != "" {
-		u += ";edge=" + s.cfg.TwilioSIPEdge
+	if d.cfg.TwilioSIPEdge != "" {
+		u += ";edge=" + d.cfg.TwilioSIPEdge
 	}
 	return u + "?" + CallRefHeader + "=" + url.QueryEscape(ref)
 }
 
-// twilioStatusURL is the status callback Twilio calls for this call.
-func (s *Service) twilioStatusURL(ref string) string {
-	if s.cfg.HooksBaseURL != "" {
-		return s.cfg.HooksBaseURL + "/twilio/status?ref=" + url.QueryEscape(ref)
+// statusURL is the status callback Twilio calls for this call.
+func (d *Dialer) statusURL(ref string) string {
+	if d.cfg.HooksBaseURL != "" {
+		return d.cfg.HooksBaseURL + "/twilio/status?ref=" + url.QueryEscape(ref)
 	}
-	return s.cfg.PublicBaseURL + "/webhooks/twilio/status?ref=" + url.QueryEscape(ref)
+	return d.cfg.PublicBaseURL + "/webhooks/twilio/status?ref=" + url.QueryEscape(ref)
 }
 
-// Start places the outbound call.
-func (s *Service) Start(ctx context.Context, r Request) (Call, error) {
-	if s.draining.Load() {
-		return Call{}, ErrShuttingDown
-	}
-	now := time.Now()
-	if err := s.validate(r, now); err != nil {
-		return Call{}, err
-	}
-	c := &Call{ID: newID(), Request: r, Status: StatusQueued, CreatedAt: now.UTC()}
-	s.store.Put(c)
+// Service answers the calls (OpenAI webhook) and follows Twilio's status.
+type Service struct {
+	cfg    *config.Config
+	engine *tasks.Engine
+	openai *openai.Client
+	log    *slog.Logger
+	now    func() time.Time
 
-	statusURL := s.twilioStatusURL(c.ID)
-	tc, err := s.twilio.CreateCall(ctx, twilio.CreateCallParams{
-		To:             r.To,
-		From:           s.cfg.TwilioFromNumber,
-		TwiML:          twilio.SIPDialTwiML(s.sipURI(c.ID)),
-		StatusCallback: statusURL,
-		Timeout:        30,
-		TimeLimit:      int(s.cfg.MaxCallDuration / time.Second),
-	})
-	if err != nil {
-		s.finish(c.ID, StatusFailed, &Result{Outcome: OutcomeFailed}, err.Error())
-		got, _ := s.store.Get(c.ID)
-		return got, err
-	}
-	s.store.Update(c.ID, func(c *Call) { c.TwilioCallSID = tc.SID })
-	s.log.Info("call started", "ref", c.ID, "twilio_sid", tc.SID)
-	got, _ := s.store.Get(c.ID)
-	return got, nil
+	seenMu   sync.Mutex
+	seenHook map[string]time.Time // OpenAI webhook-id -> received at (dedup)
+	draining atomic.Bool          // set on shutdown: no new calls answered
+	active   sync.WaitGroup       // live call sessions (sideband goroutines)
 }
+
+// NewService wires the call runtime.
+func NewService(cfg *config.Config, engine *tasks.Engine, oa *openai.Client, log *slog.Logger) *Service {
+	return &Service{cfg: cfg, engine: engine, openai: oa, log: log, now: time.Now, seenHook: map[string]time.Time{}}
+}
+
+// completedGrace: after Twilio reports "completed", give the live session
+// time to store the assistant's result before the attempt is closed.
+const completedGrace = 15 * time.Second
 
 // HandleTwilioStatus processes Twilio call status callbacks.
-func (s *Service) HandleTwilioStatus(ref string, form url.Values) {
+func (s *Service) HandleTwilioStatus(ctx context.Context, ref string, form url.Values) error {
+	tenantID, attemptID, ok := tasks.ParseRef(ref)
+	if !ok {
+		s.log.Warn("twilio status with unknown ref")
+		return nil
+	}
 	status := form.Get("CallStatus")
-	s.log.Info("twilio status", "ref", ref, "status", status, "duration", form.Get("CallDuration"))
+	s.log.Info("twilio status", "attempt_id", attemptID, "status", status, "duration", form.Get("CallDuration"))
+	finish := func(attemptStatus, outcome, code string) error {
+		_, err := s.engine.Finish(ctx, tenantID, attemptID, attemptStatus, outcome, code, false)
+		return err
+	}
 	switch status {
 	case "ringing":
-		s.store.Update(ref, func(c *Call) {
-			if c.Status == StatusQueued {
-				c.Status = StatusRinging
+		return s.engine.MarkRinging(ctx, tenantID, attemptID)
+	case "in-progress":
+		return s.engine.MarkAnswered(ctx, tenantID, attemptID)
+	case "busy":
+		return finish(tasks.AttemptBusy, scenarios.OutcomeBusy, "")
+	case "no-answer", "canceled":
+		return finish(tasks.AttemptNoAnswer, scenarios.OutcomeNoAnswer, "")
+	case "failed":
+		return finish(tasks.AttemptFailed, scenarios.OutcomeFailed, "twilio_"+form.Get("ErrorCode"))
+	case "completed":
+		// The live session normally finishes the attempt itself right after
+		// the call ends. This covers calls that never reached the assistant.
+		time.AfterFunc(completedGrace, func() {
+			bg, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if _, err := s.engine.Finish(bg, tenantID, attemptID, tasks.AttemptCompleted, scenarios.OutcomeNoResult, "", false); err != nil {
+				s.log.Error("finish after completed", "attempt_id", attemptID, "err", err)
 			}
 		})
-	case "in-progress":
-		now := time.Now().UTC()
-		s.store.Update(ref, func(c *Call) { c.AnsweredAt = &now })
-	case "busy":
-		s.finish(ref, StatusDone, &Result{Outcome: OutcomeBusy}, "")
-	case "no-answer", "canceled":
-		s.finish(ref, StatusDone, &Result{Outcome: OutcomeNoAnswer}, "")
-	case "failed":
-		s.finish(ref, StatusFailed, &Result{Outcome: OutcomeFailed}, "twilio: call failed (error "+form.Get("ErrorCode")+")")
-	case "completed":
-		// Phone leg ended. If the AI never reported an outcome, record that.
-		s.finish(ref, StatusDone, &Result{Outcome: OutcomeNoResult}, "")
 	}
-}
-
-// finish marks a call as ended exactly once and writes it to the results file.
-// An outcome already reported by the AI is never overwritten.
-func (s *Service) finish(ref string, st Status, fallback *Result, errMsg string) {
-	var final Call
-	var first bool
-	s.store.Update(ref, func(c *Call) {
-		if c.EndedAt != nil {
-			return
-		}
-		first = true
-		now := time.Now().UTC()
-		c.EndedAt = &now
-		c.Status = st
-		if c.Result == nil {
-			c.Result = fallback
-		}
-		if errMsg != "" {
-			c.Error = errMsg
-		}
-		final = *c
-	})
-	if !first {
-		return
-	}
-	if err := s.store.AppendResult(final); err != nil {
-		s.log.Error("write result", "ref", ref, "err", err)
-	}
-	s.log.Info("call finished", "ref", ref, "status", final.Status, "outcome", final.Result.Outcome)
+	return nil
 }
 
 // HandleOpenAIWebhook processes a verified OpenAI webhook event.
@@ -205,58 +157,67 @@ func (s *Service) HandleOpenAIWebhook(webhookID string, ev openai.WebhookEvent) 
 	if err := json.Unmarshal(ev.Data, &in); err != nil {
 		return fmt.Errorf("decode incoming call: %w", err)
 	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	ref := in.Header(CallRefHeader)
-	c, ok := s.store.Get(ref)
-	if ref == "" || !ok || c.OpenAICallID != "" {
-		// Not a call we placed (or already handled): never answer it.
-		s.log.Warn("rejecting unknown SIP call", "openai_call_id", in.CallID, "ref", ref)
+	tenantID, attemptID, ok := tasks.ParseRef(in.Header(CallRefHeader))
+	if !ok || s.draining.Load() {
+		s.log.Warn("rejecting SIP call", "openai_call_id", in.CallID, "known_ref", ok, "draining", s.draining.Load())
 		return s.openai.Reject(ctx, in.CallID, 603)
+	}
+	cc, err := s.engine.ClaimAI(ctx, tenantID, attemptID, in.CallID)
+	switch {
+	case errors.Is(err, tasks.ErrAlreadyClaimed):
+		return nil // repeated delivery for a call we already answered
+	case errors.Is(err, tasks.ErrUnknownCall):
+		// Not a call we placed (or the task was closed): never answer it.
+		s.log.Warn("rejecting unknown SIP call", "openai_call_id", in.CallID, "attempt_id", attemptID)
+		return s.openai.Reject(ctx, in.CallID, 603)
+	case err != nil:
+		return err
+	}
+	if cc.Scenario.Kind == scenarios.KindMessage && cc.Message == "" {
+		err = errors.New("message scenario without message")
 	}
 
 	cfg := openai.SessionConfig{
 		Type:         "realtime",
 		Model:        s.cfg.RealtimeModel,
-		Instructions: instructionsFor(c.Request, s.cfg.Location, time.Now()),
+		Instructions: Instructions(cc, s.now()),
 		Audio:        &openai.AudioConfig{Output: &openai.AudioOutput{Voice: s.cfg.RealtimeVoice}},
-		Tools:        toolsFor(c.Request),
+		Tools:        Tools(cc.Scenario.Kind),
 		ToolChoice:   "auto",
 	}
 	if s.cfg.TranscriptionModel != "" {
 		cfg.Audio.Input = &openai.AudioInput{Transcription: &openai.Transcription{Model: s.cfg.TranscriptionModel, Language: "de"}}
 	}
-	err := s.openai.Accept(ctx, in.CallID, cfg)
-	if err != nil && cfg.Audio.Input != nil && openai.IsClientError(err) {
-		// Most likely the transcription model is not accepted: answer the
-		// call without patient-side transcription rather than not at all.
-		s.log.Warn("accept failed, retrying without input transcription", "ref", ref, "err", err)
-		cfg.Audio.Input = nil
+	if err == nil {
 		err = s.openai.Accept(ctx, in.CallID, cfg)
+		if err != nil && cfg.Audio.Input != nil && openai.IsClientError(err) {
+			// Most likely the transcription model is not accepted: answer the
+			// call without patient-side transcription rather than not at all.
+			s.log.Warn("accept failed, retrying without input transcription", "attempt_id", attemptID, "err", err)
+			cfg.Audio.Input = nil
+			err = s.openai.Accept(ctx, in.CallID, cfg)
+		}
 	}
 	if err != nil {
-		s.finish(ref, StatusFailed, &Result{Outcome: OutcomeFailed}, err.Error())
+		if _, ferr := s.engine.Finish(ctx, tenantID, attemptID, tasks.AttemptFailed, scenarios.OutcomeFailed, "accept_failed", false); ferr != nil {
+			s.log.Error("finish after failed accept", "attempt_id", attemptID, "err", ferr)
+		}
 		// Drop the SIP leg so the callee does not keep hearing ringback.
 		if rerr := s.openai.Reject(ctx, in.CallID, 603); rerr != nil {
-			s.log.Warn("reject after failed accept", "ref", ref, "err", rerr)
+			s.log.Warn("reject after failed accept", "attempt_id", attemptID, "err", rerr)
 		}
 		return err
 	}
-	s.store.Update(ref, func(c *Call) {
-		c.OpenAICallID = in.CallID
-		c.Status = StatusInProgress
-	})
-	s.log.Info("call accepted", "ref", ref, "openai_call_id", in.CallID)
-
-	s.active.Go(func() { s.runSideband(ref, in.CallID) })
+	s.log.Info("call accepted", "attempt_id", attemptID, "task_id", cc.TaskID, "openai_call_id", in.CallID, "scenario", cc.Scenario.Kind)
+	s.active.Go(func() { s.runSideband(cc, in.CallID) })
 	return nil
 }
 
-// Shutdown stops accepting new calls and waits until running conversations
+// Shutdown stops answering new calls and waits until running conversations
 // have ended (or ctx expires), so a deploy does not cut patients off mid-call.
-// Calls already ringing are still answered while waiting.
 func (s *Service) Shutdown(ctx context.Context) error {
 	s.draining.Store(true)
 	done := make(chan struct{})
@@ -273,6 +234,9 @@ func (s *Service) Shutdown(ctx context.Context) error {
 }
 
 func (s *Service) duplicate(webhookID string) bool {
+	if webhookID == "" {
+		return false
+	}
 	s.seenMu.Lock()
 	defer s.seenMu.Unlock()
 	now := time.Now()
@@ -288,8 +252,7 @@ func (s *Service) duplicate(webhookID string) bool {
 	return false
 }
 
-func newID() string {
-	b := make([]byte, 12)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
+// validOutcome reports whether the assistant may report outcome for kind.
+func validOutcome(kind, outcome string) bool {
+	return slices.Contains(scenarios.AllowedOutcomes(kind), outcome)
 }

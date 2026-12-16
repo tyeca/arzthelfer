@@ -27,6 +27,10 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_scheduler') THEN
         CREATE ROLE app_scheduler NOLOGIN;
     END IF;
+EXCEPTION
+    -- Another database on the same server created the role concurrently
+    -- (parallel test databases): roles are cluster-wide, so that is fine.
+    WHEN duplicate_object OR unique_violation THEN NULL;
 END
 $$;
 -- +goose StatementEnd

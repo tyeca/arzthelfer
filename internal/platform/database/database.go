@@ -85,3 +85,6 @@ func InTx(ctx context.Context, db TxBeginner, fn func(tx pgx.Tx) error) (err err
 	}
 	return tx.Commit(ctx)
 }
+
+// IsUUID reports whether s is a UUID in canonical form.
+func IsUUID(s string) bool { return uuidRe.MatchString(s) }
