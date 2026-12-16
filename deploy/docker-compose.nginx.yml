@@ -36,6 +36,10 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.web
+      args:
+        # demo = panel on fictitious data in the browser (until the api with
+        # PostgreSQL runs here); set WEB_API_MODE=http in .env to use the api.
+        VITE_API_MODE: ${WEB_API_MODE:-demo}
     restart: unless-stopped
     read_only: true
     tmpfs:
