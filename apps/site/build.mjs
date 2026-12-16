@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url'
 import de from './content/de.mjs'
 import en from './content/en.mjs'
 import pricing from './pricing.mjs'
+import hosts from './hosts.mjs'
 
 export const languages = [de, en]
 
@@ -281,6 +282,20 @@ ${section('faq', t.faq, faq)}
 ${contact}`
 }
 
+const initials = (name) => name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2)
+const avatar = (h) =>
+  h.photo
+    ? `<img class="avatar" src="${esc(h.photo)}" alt="" width="56" height="56">`
+    : `<span class="avatar" aria-hidden="true">${esc(initials(h.name))}</span>`
+
+// One option per host and language; the page language is preselected.
+function langOptions(t) {
+  const opts = hosts.flatMap((host) => host.langs.map((lang) => ({ host, lang, selected: false })))
+  const pick = opts.find((o) => o.lang === t.lang) || opts[0]
+  pick.selected = true
+  return opts
+}
+
 function bookingPage(t) {
   const B = t.booking
   // Texts for termin.js (read from a data attribute: no inline script, strict CSP).
@@ -301,8 +316,8 @@ function bookingPage(t) {
   <div class="wrap book-grid">
     <aside class="card book-info">
       <div class="host">
-        <span class="avatar" aria-hidden="true">${esc(B.host.split(' ').map((w) => w[0]).join(''))}</span>
-        <div><p class="host-name">${esc(B.host)}</p><p class="muted small">${esc(B.team)}</p></div>
+        <span class="avatars">${hosts.map((h) => avatar(h)).join('')}</span>
+        <div><p class="host-name">${esc(hosts.map((h) => h.name).join(' · '))}</p><p class="muted small">${esc(B.team)}</p></div>
       </div>
       <h2>${esc(B.event)}</h2>
       <ul class="book-meta">
@@ -316,7 +331,16 @@ function bookingPage(t) {
     <div class="card book-app" id="booking" data-lang="${t.lang}" data-i18n="${esc(JSON.stringify(i18n))}">
       <noscript><p>${esc(B.noscript)} <a href="${esc(mailto(t))}">${esc(EMAIL)}</a></p></noscript>
       <div class="bk-step" id="bk-pick" hidden>
-        <h2>${esc(B.pickDate)}</h2>
+        <h2>${esc(B.callLang)}</h2>
+        <p class="muted small">${esc(B.callLangHint)}</p>
+        <div class="langs" id="bk-langs" role="radiogroup" aria-label="${esc(B.callLang)}">
+          ${langOptions(t)
+            .map(
+              (o) => `<button type="button" class="lang-opt${o.selected ? ' is-selected' : ''}" role="radio" aria-checked="${o.selected}" data-host="${o.host.id}" data-lang="${o.lang}">${avatar(o.host)}<span><strong>${esc(B.langNames[o.lang] || o.lang)}</strong><span class="muted small">${esc(o.host.name)}</span></span></button>`,
+            )
+            .join('\n          ')}
+        </div>
+        <h2 class="pick-date">${esc(B.pickDate)}</h2>
         <div class="cal-head">
           <button type="button" class="icon-btn" id="bk-prev" aria-label="${esc(B.prev)}">${icon('left')}</button>
           <p class="cal-title" id="bk-month" aria-live="polite"></p>

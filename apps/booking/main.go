@@ -50,6 +50,6 @@ func run(ctx context.Context, a *app.App) error {
 		defer cancel()
 		svc.Wait(wctx) // queued e-mails
 	}()
-	a.Log.Info("booking ready", "host", cfg.HostName, "mail", mailer != nil)
+	a.Log.Info("booking ready", "hosts", len(cfg.Hosts), "mail", mailer != nil)
 	return httpserver.Run(ctx, a.Log, httpCfg, router, a.Tel, a.Health)
 }

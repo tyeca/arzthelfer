@@ -53,9 +53,18 @@ echo "== Проверяю конфигурацию nginx"
 nginx -t
 systemctl reload nginx
 
+# nginx needs a moment after the reload; retry each check a few times.
+check() {
+	local code=000
+	for _ in 1 2 3 4 5; do
+		code="$(curl -s -o /dev/null -m 10 -w '%{http_code}' "$1" || true)"
+		[ "$code" = "200" ] && break
+		sleep 2
+	done
+	echo "$code"
+}
+
 echo
-printf 'Готово. https://%s/ -> HTTP ' "$DOMAIN"
-curl -s -o /dev/null -m 10 -w '%{http_code}\n' "https://$DOMAIN/" || echo "нет ответа"
+echo "Готово. https://$DOMAIN/ -> HTTP $(check "https://$DOMAIN/")"
 echo "(должно быть 200; английская версия: https://$DOMAIN/en/)"
-printf 'Запись на звонок: https://%s/booking/slots -> HTTP ' "$DOMAIN"
-curl -s -o /dev/null -m 10 -w '%{http_code}\n' "https://$DOMAIN/booking/slots" || echo "нет ответа"
+echo "Запись на звонок: https://$DOMAIN/booking/slots -> HTTP $(check "https://$DOMAIN/booking/slots")"

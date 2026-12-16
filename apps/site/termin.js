@@ -16,7 +16,9 @@
   var cal = $('bk-cal')
   var slotsBox = $('bk-slots')
   var errBox = $('bk-error')
-  var state = { month: null, first: null, last: null, days: {}, day: null, start: null }
+  var langs = $('bk-langs')
+  var sel = langs.querySelector('.is-selected')
+  var state = { host: sel.dataset.host, callLang: sel.dataset.lang, month: null, first: null, last: null, days: {}, day: null, start: null }
 
   function show(step) {
     ;[pick, form, done].forEach(function (el) {
@@ -55,7 +57,7 @@
 
   function load(month, autoAdvance) {
     slotsBox.textContent = T.loading
-    var url = '/booking/slots' + (month ? '?month=' + encodeURIComponent(month) : '')
+    var url = '/booking/slots?host=' + encodeURIComponent(state.host) + (month ? '&month=' + encodeURIComponent(month) : '')
     return fetch(url, { headers: { Accept: 'application/json' } })
       .then(function (r) {
         if (!r.ok) throw new Error(r.status)
@@ -123,6 +125,23 @@
     slotsBox.appendChild(list)
   }
 
+  // Language of the call = which host's calendar is shown.
+  langs.addEventListener('click', function (e) {
+    var b = e.target.closest('.lang-opt')
+    if (!b || b.classList.contains('is-selected')) return
+    langs.querySelectorAll('.lang-opt').forEach(function (o) {
+      o.classList.toggle('is-selected', o === b)
+      o.setAttribute('aria-checked', String(o === b))
+    })
+    var hostChanged = b.dataset.host !== state.host
+    state.host = b.dataset.host
+    state.callLang = b.dataset.lang
+    if (hostChanged) {
+      state.day = null
+      load(null, true)
+    }
+  })
+
   cal.addEventListener('click', function (e) {
     var b = e.target.closest('.cal-day')
     if (!b) return
@@ -134,7 +153,8 @@
     var b = e.target.closest('.slot')
     if (!b) return
     state.start = state.day + 'T' + b.dataset.time
-    $('bk-chosen').textContent = dayLabel(state.day) + ', ' + b.dataset.time + (lang === 'en' ? '' : ' Uhr')
+    var opt = langs.querySelector('.is-selected')
+    $('bk-chosen').textContent = dayLabel(state.day) + ', ' + b.dataset.time + (lang === 'en' ? '' : ' Uhr') + ' · ' + opt.querySelector('strong').textContent
     errBox.hidden = true
     show(form)
     $('bk-name').focus()
@@ -163,6 +183,8 @@
       f[n].removeAttribute('aria-invalid')
     })
     var body = {
+      host: state.host,
+      call_lang: state.callLang,
       start: state.start,
       name: f.name.value,
       practice: f.practice.value,
@@ -195,10 +217,10 @@
         }
         if (res.status === 400 && res.data.fields) {
           res.data.fields.forEach(function (n) {
-            if (n === 'start') return
+            if (n === 'start' || n === 'host' || n === 'call_lang') return
             if (f[n]) f[n].setAttribute('aria-invalid', 'true')
           })
-          if (res.data.fields.indexOf('start') >= 0) {
+          if (res.data.fields.indexOf('start') >= 0 || res.data.fields.indexOf('host') >= 0) {
             show(pick)
             return load(state.month)
           }
