@@ -182,6 +182,25 @@ sudo bash deploy/hestia/install.sh
 
 В Twilio ничего менять не нужно: адрес для статусов звонка сервис передаёт Twilio сам при каждом звонке (`HOOKS_BASE_URL/twilio/status`). В OpenAI поменяйте URL вебхука на `https://hooks.arzthelfer.com/openai` (Шаг 2).
 
+### Сайт arzthelfer.com
+
+Публичный сайт для врачей: немецкий (главная, `https://arzthelfer.com/`) и английский (`/en/`), разделы «что делает», «как работает», безопасность, тарифы с калькулятором стоимости, FAQ, запрос демо, Impressum и Datenschutz (пока заглушки, заполнить до запуска). Исходники в `apps/site/`, сборка без зависимостей (`node apps/site/build.mjs`), трекинга и cookies нет, внешних шрифтов и скриптов нет.
+
+- **Цены** меняются в одном файле: `apps/site/pricing.mjs` (абонплата и цена минуты, без НДС). Тексты, карточка тарифа и калькулятор берут цифры оттуда.
+- **Тексты**: `apps/site/content/de.mjs` и `en.mjs`. Новый язык: скопировать `en.mjs`, перевести, добавить в список `languages` в `build.mjs`. Тест (`node --test apps/site/site.test.mjs`) не даст собрать сайт, если в каком-то языке не хватает текста или битая ссылка.
+- **Почта для заявок** (`kontakt@arzthelfer.com` по умолчанию): `SITE_CONTACT_EMAIL=...` в `.env`. Ящик нужно создать в HestiaCP (Mail).
+
+Выкладка: контейнер `site` слушает `127.0.0.1:8092`, скрипт переключает в Hestia корневой домен (и `www.`, он перенаправляется на `arzthelfer.com`) на этот контейнер:
+
+```bash
+cd /opt/arzthelfer
+git pull
+sudo docker compose -f deploy/docker-compose.nginx.yml --env-file .env up -d --build site
+sudo bash deploy/hestia/install-site.sh
+```
+
+Обновить сайт после правок: `git pull` и снова команда `up -d --build site`. Вернуть домен на обычный шаблон Hestia: `sudo /usr/local/hestia/bin/v-change-web-domain-proxy-tpl <пользователь> arzthelfer.com default`.
+
 ### Вариант Б: чистый VPS с Traefik
 
 ```bash
@@ -301,6 +320,7 @@ apps/
   scheduler/  находит задачи, которым пора звонить, и ставит их в очередь
   migrate/    применяет миграции базы данных (запускается один раз на релиз)
   web/        веб-панель практики (React + TypeScript + Vite): вход, Dashboard, Aufgaben, Anrufe, Patienten, Szenarien
+  site/       публичный сайт arzthelfer.com (DE/EN, тарифы с калькулятором), статика без зависимостей
 internal/
   platform/   общая основа всех сервисов
     app/ env/ logging/ telemetry/ health/ httpserver/
@@ -317,6 +337,7 @@ internal/
 deploy/
   Dockerfile                 Go-сервисы (APP=api|worker|scheduler|migrate), distroless, без root
   Dockerfile.web             веб-панель на nginx без root
+  Dockerfile.site            публичный сайт на nginx без root
   docker-compose.nginx.yml   VPS вариант А: только api на 127.0.0.1:8090 (ваш сервер)
   docker-compose.yml         VPS вариант Б: Traefik (HTTPS) + api
   docker-compose.dev.yml     всё для локальной разработки: PostgreSQL, Redis, миграции, worker, scheduler, web

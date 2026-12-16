@@ -6,3 +6,4 @@
 **/node_modules
 apps/web/dist
 bin
+apps/site/dist
