@@ -167,6 +167,16 @@ func (e *Engine) Create(ctx context.Context, p auth.Principal, in CreateInput, i
 				return err
 			}
 		}
+		// The first attempt goes to the start of the calling window, so the
+		// panel shows the real time of the call right away.
+		win, err := e.windowTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		firstAttempt := scheduled
+		if next, ok := win.Next(scheduled); ok {
+			firstAttempt = next
+		}
 		var createdBy, key *string
 		if p.UserID != "" {
 			createdBy = &p.UserID
@@ -177,8 +187,8 @@ func (e *Engine) Create(ctx context.Context, p auth.Principal, in CreateInput, i
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO call_tasks (tenant_id, patient_id, scenario_id, created_by, status, appointment_at, context_enc,
 			                        scheduled_at, next_attempt_at, max_attempts, idempotency_key)
-			VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7, $7, $8, $9) RETURNING id`,
-			p.TenantID, in.PatientID, in.ScenarioID, createdBy, in.AppointmentAt, ctxEnc, scheduled, maxAttempts, key).Scan(&taskID); err != nil {
+			VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7, $8, $9, $10) RETURNING id`,
+			p.TenantID, in.PatientID, in.ScenarioID, createdBy, in.AppointmentAt, ctxEnc, scheduled, firstAttempt, maxAttempts, key).Scan(&taskID); err != nil {
 			return err
 		}
 		return auth.Audit(ctx, tx, p, "task.create", "call_task", taskID, clientIP, map[string]any{"scenario": sc.Key})

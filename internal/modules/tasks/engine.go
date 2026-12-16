@@ -160,11 +160,7 @@ func (e *Engine) Begin(ctx context.Context, tenantID, taskID string) (*DialPlan,
 		}
 
 		// Calling window of the practice (and the platform), not on Sundays/holidays.
-		loc, err := time.LoadLocation(tz)
-		if err != nil {
-			loc, _ = time.LoadLocation("Europe/Berlin")
-		}
-		win := Window{Loc: loc, Start: sinceMidnight(winStart), End: sinceMidnight(winEnd)}.Intersect(e.Rules.CallHourFrom, e.Rules.CallHourTo)
+		win := e.window(tz, winStart, winEnd)
 		now := e.now()
 		if !win.Allowed(now) {
 			next, ok := win.Next(now)
@@ -204,6 +200,25 @@ func (e *Engine) Begin(ctx context.Context, tenantID, taskID string) (*DialPlan,
 		return nil, err
 	}
 	return plan, nil
+}
+
+// window is the practice's calling window narrowed to the platform hours.
+func (e *Engine) window(tz string, start, end time.Time) Window {
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		loc, _ = time.LoadLocation("Europe/Berlin")
+	}
+	return Window{Loc: loc, Start: sinceMidnight(start), End: sinceMidnight(end)}.Intersect(e.Rules.CallHourFrom, e.Rules.CallHourTo)
+}
+
+// windowTx loads the current practice's calling window.
+func (e *Engine) windowTx(ctx context.Context, tx pgx.Tx) (Window, error) {
+	var tz string
+	var start, end time.Time
+	if err := tx.QueryRow(ctx, "SELECT timezone, call_window_start, call_window_end FROM tenants WHERE id = current_tenant_id()").Scan(&tz, &start, &end); err != nil {
+		return Window{}, err
+	}
+	return e.window(tz, start, end), nil
 }
 
 func sinceMidnight(t time.Time) time.Duration {

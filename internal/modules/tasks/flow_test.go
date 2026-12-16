@@ -254,7 +254,18 @@ func TestBeginChecksRules(t *testing.T) {
 	appt := w.now.Add(72 * time.Hour)
 	p := w.patient(t, "Hans Sonntag", "+491701111111", patients.ConsentGranted)
 
+	// Created at night: the first attempt is planned for 08:00 right away.
+	w.now = time.Date(2026, 12, 16, 5, 15, 0, 0, w.now.Location())
+	night, _ := w.engine.Create(ctx, w.pr, tasks.CreateInput{PatientID: p.ID, ScenarioID: w.scen["reminder"], AppointmentAt: &appt}, "", "")
+	if want := time.Date(2026, 12, 16, 8, 0, 0, 0, w.now.Location()); night.NextAttemptAt == nil || !night.NextAttemptAt.Equal(want) {
+		t.Fatalf("night task next_attempt_at = %v, want %v", night.NextAttemptAt, want)
+	}
+	if _, err := w.engine.Cancel(ctx, w.pr, night.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+
 	// Sunday: rescheduled to Monday 08:00, no attempt.
+	w.now = time.Date(2026, 12, 16, 10, 0, 0, 0, w.now.Location())
 	t1, _ := w.engine.Create(ctx, w.pr, tasks.CreateInput{PatientID: p.ID, ScenarioID: w.scen["reminder"], AppointmentAt: &appt}, "", "")
 	w.now = time.Date(2026, 12, 20, 11, 0, 0, 0, w.now.Location())
 	w.queue(t, t1.ID)

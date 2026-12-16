@@ -200,23 +200,44 @@ func seedHistory(ctx context.Context, db *pgxpool.Pool, keys *fieldcrypto.Keyrin
 		}
 		rows.Close()
 
-		now := time.Now()
+		// Demo calls happen during practice hours (08-20 Berlin), on the
+		// last day that already had them; never at night or on a Sunday.
+		loc, _ := time.LoadLocation("Europe/Berlin")
+		now := time.Now().In(loc)
+		day := time.Date(now.Year(), now.Month(), now.Day(), 8, 0, 0, 0, loc)
+		if now.Hour() < 13 || now.Weekday() == time.Sunday {
+			day = day.AddDate(0, 0, -1)
+		}
+		for day.Weekday() == time.Sunday {
+			day = day.AddDate(0, 0, -1)
+		}
+		// Next retry of the pending demo task: within practice hours too.
+		nextSlot := now.Add(80 * time.Minute)
+		if h := nextSlot.Hour(); h < 8 || h >= 19 || nextSlot.Weekday() == time.Sunday {
+			nextSlot = time.Date(now.Year(), now.Month(), now.Day(), 9, 0, 0, 0, loc)
+			if !nextSlot.After(now) {
+				nextSlot = nextSlot.AddDate(0, 0, 1)
+			}
+			if nextSlot.Weekday() == time.Sunday {
+				nextSlot = nextSlot.AddDate(0, 0, 1)
+			}
+		}
 		type line struct{ role, text string }
 		demo := []struct {
 			patient, scenario, outcome, status, staffReason, summary, callback string
 			attempts                                                           int
-			ago                                                                time.Duration
+			at                                                                 time.Duration // first attempt, after 08:00 of the demo day
 			appt                                                               time.Duration
 			transcript                                                         []line
 		}{
-			{"Anna Schmidt", "reminder", "confirmed", "completed", "", "Patientin bestätigt den Termin.", "", 1, 3 * time.Hour, 26 * time.Hour, []line{
+			{"Anna Schmidt", "reminder", "confirmed", "completed", "", "Patientin bestätigt den Termin.", "", 1, 40 * time.Minute, 26 * time.Hour, []line{
 				{"assistant", "Guten Tag, hier ist der virtuelle Telefonassistent der Hausarztpraxis Dr. Sommer. Ich bin ein KI-Assistent. Spreche ich mit Anna Schmidt?"},
 				{"patient", "Ja, am Apparat."},
 				{"assistant", "Ich möchte Sie an Ihren Termin am Donnerstag um 9:30 Uhr erinnern. Können Sie den Termin wahrnehmen?"},
 				{"patient", "Ja, ich komme."},
 				{"assistant", "Vielen Dank, dann ist der Termin bestätigt. Auf Wiederhören."},
 			}},
-			{"Sabine Wagner", "reminder", "reschedule_requested", "completed", "reschedule_requested", "Patientin kann nicht kommen und bittet um einen neuen Termin.", "morgen ab 14 Uhr", 1, 2 * time.Hour, 28 * time.Hour, []line{
+			{"Sabine Wagner", "reminder", "reschedule_requested", "completed", "reschedule_requested", "Patientin kann nicht kommen und bittet um einen neuen Termin.", "morgen ab 14 Uhr", 1, 75 * time.Minute, 28 * time.Hour, []line{
 				{"assistant", "Guten Tag, hier ist der virtuelle Telefonassistent der Hausarztpraxis Dr. Sommer. Ich bin ein KI-Assistent. Spreche ich mit Sabine Wagner?"},
 				{"patient", "Ja."},
 				{"assistant", "Ich möchte Sie an Ihren Termin am Freitag um 11 Uhr erinnern. Können Sie den Termin wahrnehmen?"},
@@ -225,25 +246,26 @@ func seedHistory(ctx context.Context, db *pgxpool.Pool, keys *fieldcrypto.Keyrin
 				{"patient", "Morgen ab 14 Uhr."},
 				{"assistant", "Danke, ich gebe das weiter. Auf Wiederhören."},
 			}},
-			{"Mehmet Yılmaz", "confirmation", "language_barrier", "completed", "language_barrier", "Person versteht kaum Deutsch, spricht vermutlich Türkisch. Bitte persönlich zurückrufen.", "", 1, 90 * time.Minute, 50 * time.Hour, []line{
+			{"Mehmet Yılmaz", "confirmation", "language_barrier", "completed", "language_barrier", "Person versteht kaum Deutsch, spricht vermutlich Türkisch. Bitte persönlich zurückrufen.", "", 1, 125 * time.Minute, 50 * time.Hour, []line{
 				{"assistant", "Guten Tag, hier ist der virtuelle Telefonassistent der Hausarztpraxis Dr. Sommer. Ich bin ein KI-Assistent. Spreche ich mit Mehmet Yılmaz?"},
 				{"patient", "Efendim? Ich nicht verstehen gut Deutsch."},
 				{"assistant", "Kein Problem. Ich spreche langsam. Sind Sie Herr Yılmaz?"},
 				{"patient", "Anlamadım, Türkçe konuşuyor musunuz?"},
 				{"assistant", "Doktorunuzun muayenehanesi sizi geri arayacak. Hoşça kalın."},
 			}},
-			{"Jonas Becker", "callback", "no_answer", "pending", "", "", "", 1, 40 * time.Minute, 0, nil},
-			{"Thomas Hoffmann", "reminder", "no_answer", "failed", "unreachable", "", "", 3, 5 * time.Hour, 20 * time.Hour, nil},
+			{"Jonas Becker", "callback", "no_answer", "pending", "", "", "", 1, 200 * time.Minute, 0, nil},
+			{"Thomas Hoffmann", "reminder", "no_answer", "failed", "unreachable", "", "", 3, 10 * time.Minute, 20 * time.Hour, nil},
 		}
 		for _, d := range demo {
 			var appt *time.Time
 			if d.appt > 0 {
-				t := now.Add(d.appt).Truncate(30 * time.Minute)
+				a := now.Add(d.appt)
+				t := time.Date(a.Year(), a.Month(), a.Day(), 10, 30, 0, 0, loc)
 				appt = &t
 			}
 			var next *time.Time
 			if d.status == "pending" {
-				t := now.Add(80 * time.Minute)
+				t := nextSlot
 				next = &t
 			}
 			cb, _ := keys.SealString(tenantID, tasks.ColTaskCallback, d.callback)
@@ -252,13 +274,13 @@ func seedHistory(ctx context.Context, db *pgxpool.Pool, keys *fieldcrypto.Keyrin
 				INSERT INTO call_tasks (tenant_id, patient_id, scenario_id, status, appointment_at, scheduled_at, next_attempt_at,
 				                        attempts, max_attempts, outcome, needs_staff, staff_reason, callback_wish_enc, created_at)
 				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 3, $9, $10, nullif($11, ''), $12, $6) RETURNING id`,
-				tenantID, ids[d.patient], scen[d.scenario], d.status, appt, now.Add(-d.ago), next, d.attempts,
+				tenantID, ids[d.patient], scen[d.scenario], d.status, appt, day.Add(d.at), next, d.attempts,
 				d.outcome, d.staffReason != "", d.staffReason, cb).Scan(&taskID); err != nil {
 				return fmt.Errorf("demo task: %w", err)
 			}
 			var last string
 			for i := 1; i <= d.attempts; i++ {
-				started := now.Add(-d.ago).Add(time.Duration(i-1) * 2 * time.Hour)
+				started := day.Add(d.at).Add(time.Duration(i-1) * 2 * time.Hour)
 				status, outcome := "no_answer", "no_answer"
 				var sum, tr, cbA []byte
 				var answeredAt *time.Time
