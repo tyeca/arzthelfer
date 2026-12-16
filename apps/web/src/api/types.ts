@@ -65,6 +65,7 @@ export interface Scenario {
   name: string
   kind: ScenarioKind
   active: boolean
+  max_attempts?: number
   definition: ScenarioDefinition
   updated_at: string
 }
@@ -164,6 +165,13 @@ export interface TaskFilter {
 export interface CallFilter {
   outcome?: string
   task_id?: string
+  limit?: number
+}
+
+export interface ScenarioUpdate {
+  active?: boolean
+  max_attempts?: number
+  retry_minutes?: number[]
 }
 
 // Everything the panel needs from the backend. Implemented by HttpApi (real
@@ -179,7 +187,7 @@ export interface Api {
   updatePatient(id: string, input: Partial<PatientInput>): Promise<Patient>
   deletePatient(id: string): Promise<void>
   listScenarios(): Promise<Page<Scenario>>
-  setScenarioActive(id: string, active: boolean): Promise<Scenario>
+  updateScenario(id: string, patch: ScenarioUpdate): Promise<Scenario>
   listTasks(filter?: TaskFilter): Promise<Page<Task>>
   createTask(input: TaskInput, idempotencyKey: string): Promise<Task>
   cancelTask(id: string): Promise<Task>

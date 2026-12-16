@@ -1,10 +1,11 @@
+import { PhoneCall } from 'lucide-react'
 import { useMemo, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { useApi } from '../api/context'
 import { outcomeLabel, staffReasonLabel, taskStatusLabels } from '../api/labels'
 import type { Patient, Scenario, Task, TaskFilter } from '../api/types'
 import { useMe } from '../auth/useAuth'
-import { Badge, FormError, LoadState, PageHeader } from '../components/ui'
+import { Avatar, Badge, FormError, LoadState, PageHeader } from '../components/ui'
 import { fromLocalInput, relativeDateTime, toLocalInput } from '../lib/format'
 import { useLoad } from '../lib/useLoad'
 
@@ -42,14 +43,14 @@ export function Tasks() {
   }
 
   return (
-    <section>
+    <div className="stack">
       <PageHeader
         title="Aufgaben"
         lead="Jede Aufgabe ist ein Anrufauftrag an den Assistenten, mit automatischen Wiederholungen."
         actions={
           !showForm && (
             <button type="button" className="button primary" onClick={() => setParam('neu', '1')}>
-              Anruf planen
+              <PhoneCall size={16} aria-hidden="true" /> Anruf planen
             </button>
           )
         }
@@ -76,7 +77,7 @@ export function Tasks() {
       <FormError error={actionError} />
       <LoadState loading={loading} error={error} empty={data?.items.length === 0} emptyText="Keine Aufgaben in dieser Ansicht." onRetry={reload} />
       {data && data.items.length > 0 && (
-        <div className="table-wrap">
+        <div className="card table-card">
           <table>
             <caption className="sr-only">Aufgaben</caption>
             <thead>
@@ -100,7 +101,7 @@ export function Tasks() {
           </table>
         </div>
       )}
-    </section>
+    </div>
   )
 }
 
@@ -110,7 +111,12 @@ function TaskRow({ task: t, onCancel, onResolve }: { task: Task; onCancel: () =>
   return (
     <tr>
       <td className="nowrap">{relativeDateTime(t.status === 'pending' && t.next_attempt_at ? t.next_attempt_at : t.scheduled_at)}</td>
-      <td>{t.patient.full_name}</td>
+      <td>
+        <span className="person">
+          <Avatar name={t.patient.full_name} small />
+          {t.patient.full_name}
+        </span>
+      </td>
       <td>{t.scenario.name}</td>
       <td className="nowrap">{t.appointment_at ? relativeDateTime(t.appointment_at) : '–'}</td>
       <td>
@@ -205,7 +211,7 @@ function NewTaskForm({ preselectPatient, onClose, onCreated }: { preselectPatien
   if (created) {
     const { at, soon } = created
     return (
-      <div className="panel form-panel" role="status">
+      <div className="card form-panel" role="status">
         <p>
           <strong>Aufgabe angelegt.</strong>{' '}
           {soon
@@ -225,7 +231,7 @@ function NewTaskForm({ preselectPatient, onClose, onCreated }: { preselectPatien
   }
 
   return (
-    <form className="panel form-panel" onSubmit={onSubmit} aria-label="Neuen Anruf planen">
+    <form className="card form-panel" onSubmit={onSubmit} aria-label="Neuen Anruf planen">
       <h2>Neuen Anruf planen</h2>
       <LoadState loading={patients.loading || scenarios.loading} error={patients.error ?? scenarios.error} />
       <div className="form-grid">

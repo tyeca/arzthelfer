@@ -12,6 +12,7 @@ import type {
   Patient,
   PatientInput,
   Scenario,
+  ScenarioUpdate,
   Task,
   TaskFilter,
   TaskInput,
@@ -215,11 +216,20 @@ export class DemoApi implements Api {
     return this.run((): Page<Scenario> => ({ items: this.state.scenarios, next_cursor: null }))
   }
 
-  setScenarioActive(id: string, active: boolean) {
+  updateScenario(id: string, patch: ScenarioUpdate) {
     return this.run(() => {
       const s = this.state.scenarios.find((x) => x.id === id)
       if (!s) throw new ApiError(404, 'not_found', '')
-      s.active = active
+      if (patch.max_attempts !== undefined) {
+        if (patch.max_attempts < 1 || patch.max_attempts > 10) throw new ApiError(422, 'invalid_max_attempts', '')
+        s.max_attempts = patch.max_attempts
+      }
+      if (patch.retry_minutes !== undefined) {
+        const r = patch.retry_minutes
+        if (r.length < 1 || r.length > 10 || r.some((m) => m < 5 || m > 7 * 24 * 60)) throw new ApiError(422, 'invalid_retry_minutes', '')
+        s.definition.settings = { ...s.definition.settings, retry_minutes: r }
+      }
+      if (patch.active !== undefined) s.active = patch.active
       s.updated_at = this.now().toISOString()
       return s
     })
@@ -374,7 +384,7 @@ export class DemoApi implements Api {
     const outcome = t.attempts > 1 && silentOutcomes.has(t.planned_outcome) ? 'confirmed' : t.planned_outcome
     applyOutcome(t, c, outcome, me.tenant.name, new Date(c.started_at))
     if (t.status === 'pending') {
-      t.next_attempt_at = new Date(this.now().getTime() + 20_000).toISOString()
+      t.next_attempt_at = nextCallSlot(new Date(this.now().getTime() + 20_000)).toISOString()
     }
     if (outcome === 'do_not_call') {
       const p = this.state.patients.find((x) => x.id === t.patient.id)
@@ -566,7 +576,7 @@ function seedScenarios(now: Date): Scenario[] {
   const base = ['confirmed', 'cannot_attend', 'reschedule_requested', 'callback_requested', 'needs_staff', 'wrong_person', 'voicemail', 'language_barrier', 'do_not_call']
   return [
     {
-      id: 's-reminder', key: 'reminder', version: 3, name: 'Terminerinnerung (24 h vorher)', kind: 'reminder', active: true, updated_at: u,
+      id: 's-reminder', key: 'reminder', version: 3, name: 'Terminerinnerung (24 h vorher)', kind: 'reminder', active: true, max_attempts: 3, updated_at: u,
       definition: {
         goal: 'Die Patientin bzw. den Patienten an den Termin erinnern und erfragen, ob sie oder er kommt.',
         greeting: 'Guten Tag, hier ist der virtuelle KI-Telefonassistent der {praxis}. Spreche ich mit {name}?',
@@ -577,7 +587,7 @@ function seedScenarios(now: Date): Scenario[] {
       },
     },
     {
-      id: 's-confirmation', key: 'confirmation', version: 1, name: 'Terminbestätigung', kind: 'confirmation', active: true, updated_at: u,
+      id: 's-confirmation', key: 'confirmation', version: 1, name: 'Terminbestätigung', kind: 'confirmation', active: true, max_attempts: 3, updated_at: u,
       definition: {
         goal: 'Einen neu vergebenen Termin bestätigen lassen.',
         greeting: 'Guten Tag, hier ist der virtuelle KI-Telefonassistent der {praxis}. Spreche ich mit {name}?',
@@ -588,7 +598,7 @@ function seedScenarios(now: Date): Scenario[] {
       },
     },
     {
-      id: 's-cancellation', key: 'cancellation', version: 1, name: 'Terminabsage durch die Praxis', kind: 'cancellation', active: true, updated_at: u,
+      id: 's-cancellation', key: 'cancellation', version: 1, name: 'Terminabsage durch die Praxis', kind: 'cancellation', active: true, max_attempts: 3, updated_at: u,
       definition: {
         goal: 'Über die Absage informieren und erfragen, ob ein neuer Termin gewünscht ist.',
         greeting: 'Guten Tag, hier ist der virtuelle KI-Telefonassistent der {praxis}. Spreche ich mit {name}?',
@@ -599,7 +609,7 @@ function seedScenarios(now: Date): Scenario[] {
       },
     },
     {
-      id: 's-message', key: 'message', version: 1, name: 'Persönliche Nachricht', kind: 'message', active: false, updated_at: u,
+      id: 's-message', key: 'message', version: 1, name: 'Persönliche Nachricht', kind: 'message', active: false, max_attempts: 2, updated_at: u,
       definition: {
         goal: 'Eine kurze, nicht medizinische Nachricht der Praxis überbringen (z. B. „Ihr Rezept liegt bereit“).',
         greeting: 'Guten Tag, hier ist der virtuelle KI-Telefonassistent der {praxis}. Spreche ich mit {name}?',
@@ -674,7 +684,41 @@ export function seed(now: Date): DemoState {
       t.last_call_id = c.id
       applyOutcome(t, c, outcome, me.tenant.name, start)
     })
-    if (t.status === 'pending') t.next_attempt_at = new Date(Math.max(now.getTime() + 3600_000, at.getTime() + 2 * 3600_000)).toISOString()
+    if (t.status === 'pending') t.next_attempt_at = nextCallSlot(new Date(Math.max(now.getTime() + 3600_000, at.getTime() + 2 * 3600_000))).toISOString()
+  }
+  // A week of routine history, so the charts have something to show.
+  const routine = ['confirmed', 'confirmed', 'no_answer', 'confirmed', 'reschedule_requested', 'confirmed', 'voicemail', 'confirmed', 'cannot_attend', 'confirmed', 'busy', 'confirmed']
+  const perDay = [7, 9, 5, 11, 8, 6]
+  let r = 0
+  for (let d = -7; d <= -2; d++) {
+    const dayStart = h(d, 0)
+    if (new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short' }).format(h(d, 12)) === 'Sun') continue
+    const count = perDay[(d + 7) % perDay.length]
+    for (let k = 0; k < count; k++) {
+      const p = patients[(k * 5 + d + 14) % 10]
+      const s = scenarios[k % 3]
+      const at = new Date(dayStart.getTime() + (8 * 60 + 12 + k * 53) * 60_000)
+      const outcome = routine[r++ % routine.length]
+      n += 1
+      const t: DemoTask = {
+        id: `t-${n}`, patient: { id: p.id, full_name: p.full_name }, scenario: { id: s.id, name: s.name, kind: s.kind },
+        status: 'pending', appointment_at: new Date(at.getTime() + 86400_000).toISOString(), scheduled_at: at.toISOString(), next_attempt_at: null,
+        attempts: 1, max_attempts: 1, outcome: null, needs_staff: false, staff_reason: null, callback_wish: null, summary: null,
+        last_call_id: null, resolved_at: null, created_at: new Date(at.getTime() - 86400_000).toISOString(), planned_outcome: outcome,
+      }
+      const c: CallDetail = {
+        id: `c-${n}-1`, task_id: t.id, attempt_no: 1, patient: { ...t.patient }, scenario: { ...t.scenario },
+        status: 'in_progress', outcome: null, patient_verified: false, summary: null, started_at: at.toISOString(),
+        answered_at: at.toISOString(), ended_at: null, duration_seconds: null, callback_wish: null, transcript: [],
+      }
+      t.last_call_id = c.id
+      applyOutcome(t, c, outcome, me.tenant.name, at)
+      // Old cases were handled by the team long ago.
+      t.needs_staff = false
+      t.resolved_at = t.staff_reason ? new Date(at.getTime() + 3 * 3600_000).toISOString() : null
+      state.tasks.push(t)
+      state.calls.push(c)
+    }
   }
   // Upcoming tasks: reminders for tomorrow's and the day after's appointments.
   const upcoming: [number, string, Date, Date][] = [

@@ -9,9 +9,9 @@ export function Settings() {
   const me = useMe()
   const [resetDone, setResetDone] = useState(false)
   return (
-    <section>
+    <div className="stack">
       <PageHeader title="Einstellungen" lead="Praxisdaten und Anrufzeiten." />
-      <div className="panel">
+      <div className="card">
         <h2>Praxis</h2>
         <dl className="facts">
           <dt>Name</dt>
@@ -25,7 +25,7 @@ export function Settings() {
         </dl>
         <p className="muted small">Änderungen an Praxisdaten und Teammitgliedern nimmt derzeit der Arzthelfer-AI-Support vor.</p>
       </div>
-      <div className="panel">
+      <div className="card">
         <h2>Ihr Konto</h2>
         <dl className="facts">
           <dt>Name</dt>
@@ -37,7 +37,7 @@ export function Settings() {
         </dl>
       </div>
       {api instanceof DemoApi && (
-        <div className="panel">
+        <div className="card">
           <h2>Demo</h2>
           <p>Setzt alle erfundenen Daten auf den Ausgangszustand zurück.</p>
           <button
@@ -53,6 +53,6 @@ export function Settings() {
           {resetDone && <p role="status">Zurückgesetzt.</p>}
         </div>
       )}
-    </section>
+    </div>
   )
 }

@@ -4,6 +4,7 @@ import { useApi } from '../api/context'
 import { DEMO_EMAIL, DEMO_PASSWORD } from '../api/demo'
 import { errorMessage, isUnauthorized } from '../api/errors'
 import { useAuth } from '../auth/useAuth'
+import { Logo } from '../components/Logo'
 
 export function Login() {
   const api = useApi()
@@ -35,11 +36,8 @@ export function Login() {
 
   return (
     <div className="login-page">
-      <form className="login-card" onSubmit={onSubmit} aria-labelledby="login-title">
-        <div className="brand">
-          <span className="brand-name">Arzthelfer AI</span>
-          <span className="brand-tagline">Telefonassistent für Arztpraxen</span>
-        </div>
+      <form className="card login-card" onSubmit={onSubmit} aria-labelledby="login-title">
+        <Logo sub="Telefonassistent für Arztpraxen" />
         <h1 id="login-title">Anmelden</h1>
         {state.status === 'anonymous' && state.expired && <p className="notice">Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.</p>}
         <label>

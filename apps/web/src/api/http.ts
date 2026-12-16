@@ -1,5 +1,5 @@
 import { ApiError } from './errors'
-import type { Api, CallDetail, CallFilter, CallSummary, Dashboard, Me, Page, Patient, PatientInput, Scenario, Task, TaskFilter, TaskInput } from './types'
+import type { Api, CallDetail, CallFilter, CallSummary, Dashboard, Me, Page, Patient, PatientInput, Scenario, ScenarioUpdate, Task, TaskFilter, TaskInput } from './types'
 
 // Same-origin requests only: app.<domain>/v1 is proxied to the api, so the
 // session cookie (HttpOnly, SameSite=Strict) is sent and CSP stays
@@ -71,8 +71,8 @@ export class HttpApi implements Api {
   listScenarios() {
     return this.request<Page<Scenario>>('GET', '/scenarios')
   }
-  setScenarioActive(id: string, active: boolean) {
-    return this.request<Scenario>('PATCH', `/scenarios/${enc(id)}`, { active })
+  updateScenario(id: string, patch: ScenarioUpdate) {
+    return this.request<Scenario>('PATCH', `/scenarios/${enc(id)}`, patch)
   }
   listTasks(filter: TaskFilter = {}) {
     return this.request<Page<Task>>('GET', '/tasks' + qs({ status: filter.status, needs_staff: filter.needs_staff ? 'true' : undefined }))
@@ -87,7 +87,7 @@ export class HttpApi implements Api {
     return this.request<Task>('POST', `/tasks/${enc(id)}/resolve`)
   }
   listCalls(filter: CallFilter = {}) {
-    return this.request<Page<CallSummary>>('GET', '/calls' + qs({ outcome: filter.outcome, task_id: filter.task_id }))
+    return this.request<Page<CallSummary>>('GET', '/calls' + qs({ outcome: filter.outcome, task_id: filter.task_id, limit: filter.limit ? String(filter.limit) : undefined }))
   }
   getCall(id: string) {
     return this.request<CallDetail>('GET', `/calls/${enc(id)}`)

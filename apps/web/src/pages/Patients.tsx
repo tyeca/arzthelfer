@@ -1,16 +1,19 @@
+import { UserPlus } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { useApi } from '../api/context'
 import { consentLabels, consentSourceLabels, languageLabels } from '../api/labels'
 import type { CallConsent, ConsentSource, Patient, PatientInput } from '../api/types'
-import { Badge, FormError, LoadState, PageHeader } from '../components/ui'
+import { Avatar, Badge, FormError, LoadState, PageHeader } from '../components/ui'
 import { phone } from '../lib/format'
 import { useLoad } from '../lib/useLoad'
 
 export function Patients() {
   const api = useApi()
-  const [query, setQuery] = useState('')
-  const [debounced, setDebounced] = useState('')
+  const [params] = useSearchParams()
+  const initial = params.get('q') ?? ''
+  const [query, setQuery] = useState(initial)
+  const [debounced, setDebounced] = useState(initial)
   const [editing, setEditing] = useState<Patient | 'new' | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [actionError, setActionError] = useState<unknown>(null)
@@ -34,14 +37,14 @@ export function Patients() {
   }
 
   return (
-    <section>
+    <div className="stack">
       <PageHeader
         title="Patienten"
         lead="Nur Personen mit Einwilligung in Anrufe durch den KI-Assistenten werden angerufen."
         actions={
           editing === null && (
             <button type="button" className="button primary" onClick={() => setEditing('new')}>
-              Person anlegen
+              <UserPlus size={16} aria-hidden="true" /> Person anlegen
             </button>
           )
         }
@@ -66,7 +69,7 @@ export function Patients() {
       <FormError error={actionError} />
       <LoadState loading={loading} error={error} empty={data?.items.length === 0} emptyText={debounced ? 'Keine Treffer.' : 'Noch keine Personen angelegt.'} onRetry={reload} />
       {data && data.items.length > 0 && (
-        <div className="table-wrap">
+        <div className="card table-card">
           <table>
             <caption className="sr-only">Patienten</caption>
             <thead>
@@ -75,7 +78,6 @@ export function Patients() {
                 <th scope="col">Telefon</th>
                 <th scope="col">Sprache</th>
                 <th scope="col">Einwilligung</th>
-                <th scope="col">PVS-Nr.</th>
                 <th scope="col">
                   <span className="sr-only">Aktionen</span>
                 </th>
@@ -86,13 +88,20 @@ export function Patients() {
                 const c = consentLabels[p.call_consent]
                 return (
                   <tr key={p.id}>
-                    <td>{p.full_name}</td>
+                    <td>
+                      <span className="person">
+                        <Avatar name={p.full_name} small />
+                        <span className="person-text">
+                          {p.full_name}
+                          {p.external_ref && <span>PVS {p.external_ref}</span>}
+                        </span>
+                      </span>
+                    </td>
                     <td className="nowrap">{phone(p.phone)}</td>
                     <td>{languageLabels[p.preferred_language] ?? p.preferred_language}</td>
                     <td>
                       <Badge tone={c.tone}>{c.label}</Badge>
                     </td>
-                    <td>{p.external_ref ?? '–'}</td>
                     <td className="row-actions">
                       {p.call_consent === 'granted' && <Link to={`/aufgaben?neu=1&patient=${encodeURIComponent(p.id)}`}>Anruf planen</Link>}
                       <button type="button" className="link-button" onClick={() => setEditing(p)}>
@@ -120,7 +129,7 @@ export function Patients() {
           </table>
         </div>
       )}
-    </section>
+    </div>
   )
 }
 
@@ -164,7 +173,7 @@ function PatientForm({ patient, onClose, onSaved }: { patient: Patient | null; o
   }
 
   return (
-    <form className="panel form-panel" onSubmit={onSubmit} aria-label={patient ? 'Person bearbeiten' : 'Person anlegen'}>
+    <form className="card form-panel" onSubmit={onSubmit} aria-label={patient ? 'Person bearbeiten' : 'Person anlegen'}>
       <h2>{patient ? 'Person bearbeiten' : 'Person anlegen'}</h2>
       <div className="form-grid">
         <label>

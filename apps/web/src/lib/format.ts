@@ -82,3 +82,35 @@ export function fromLocalInput(v: string): Date | null {
   }
   return new Date(guess)
 }
+
+// "2026-12-16": the calendar day of a moment in the practice's time zone.
+export function dayKey(v: string | Date): string {
+  const d = typeof v === 'string' ? new Date(v) : v
+  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
+}
+
+// Shifts a day key by n calendar days.
+export function addDays(key: string, n: number): string {
+  const [y, m, d] = key.split('-').map(Number)
+  const t = new Date(Date.UTC(y, m - 1, d + n))
+  return t.toISOString().slice(0, 10)
+}
+
+const weekdayShort = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa']
+
+// "Mo" for a day key.
+export function weekdayOf(key: string): string {
+  const [y, m, d] = key.split('-').map(Number)
+  return weekdayShort[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]
+}
+
+// "16.12." for a day key.
+export function shortDay(key: string): string {
+  const [, m, d] = key.split('-')
+  return `${d}.${m}.`
+}
+
+export function timeShort(v: string | Date | null | undefined): string {
+  const d = toDate(v)
+  return d ? fmt({ hour: '2-digit', minute: '2-digit' }).format(d) : '–'
+}

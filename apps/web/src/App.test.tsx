@@ -31,14 +31,15 @@ describe('panel', () => {
     const nav = await screen.findByRole('navigation', { name: 'Hauptnavigation' })
     for (const item of navItems) expect(nav).toHaveTextContent(item.label)
     expect(screen.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeInTheDocument()
-    expect(await screen.findByText('Fälle für das Team')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Für Ihr Team' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Anrufe der letzten 7 Tage' })).toBeInTheDocument()
     expect(screen.getByText(/Demo-Modus/)).toBeInTheDocument()
   })
 
   it('shows a call with result and transcript', async () => {
     renderApp('/anrufe/c-1-1', await loggedInDemo())
-    expect(await screen.findByRole('heading', { level: 1, name: /Anruf bei Erika Mustermann/ })).toBeInTheDocument()
-    const transcript = screen.getByRole('list', { name: 'Gesprächsverlauf' })
+    const transcript = await screen.findByRole('list', { name: 'Gesprächsverlauf' })
+    expect(within(transcript).getAllByText('Erika Mustermann').length).toBeGreaterThan(0)
     expect(within(transcript).getAllByText(/KI-Assistent/).length).toBeGreaterThan(0)
     expect(screen.getAllByText('Termin bestätigt').length).toBeGreaterThan(0)
   })
@@ -76,6 +77,19 @@ describe('panel', () => {
     expect(latest.patient.full_name).toBe('Erika Mustermann')
     expect(latest.status).toBe('completed')
     expect(latest.summary).toBeTruthy()
+  })
+
+  it('draws the scenario flow and saves retry settings', async () => {
+    const api = await loggedInDemo()
+    renderApp('/szenarien', api)
+    expect(await screen.findByRole('button', { name: /Identität prüfen/ })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Sprachbarriere/ }))
+    expect(screen.getByText(/persönlich zurückruft/)).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Pause 1 in Minuten'), { target: { value: '45' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(await screen.findByText('Gespeichert.')).toBeInTheDocument()
+    const s = (await api.listScenarios()).items.find((x) => x.id === 's-reminder')
+    expect(s?.definition.settings?.retry_minutes?.[0]).toBe(45)
   })
 
   it('shows a not-found page for unknown paths', async () => {

@@ -1,7 +1,6 @@
 import type { RouteObject } from 'react-router'
 import { RequireAuth } from './auth/RequireAuth'
 import { AppLayout } from './layout/AppLayout'
-import { CallDetailPage } from './pages/CallDetail'
 import { Calls } from './pages/Calls'
 import { Dashboard } from './pages/Dashboard'
 import { Login } from './pages/Login'
@@ -24,7 +23,7 @@ export const routes: RouteObject[] = [
       { index: true, element: <Dashboard /> },
       { path: 'aufgaben', element: <Tasks /> },
       { path: 'anrufe', element: <Calls /> },
-      { path: 'anrufe/:id', element: <CallDetailPage /> },
+      { path: 'anrufe/:id', element: <Calls /> },
       { path: 'patienten', element: <Patients /> },
       { path: 'szenarien', element: <Scenarios /> },
       { path: 'einstellungen', element: <Settings /> },
