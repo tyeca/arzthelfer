@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { build, estimate, languages } from './build.mjs'
 import pricing from './pricing.mjs'
+import hosts from './hosts.mjs'
 
 const shape = (v) =>
   Array.isArray(v) ? v.map(shape) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, shape(v[k])])) : typeof v
@@ -23,6 +24,19 @@ test('booking page: form fields match the booking API', () => {
     assert.match(html, /data-i18n="\{/)
     assert.match(html, /\/assets\/termin\.[0-9a-f]+\.js/)
   }
+})
+
+test('hosts on the page match BOOKING_HOSTS of the booking service', () => {
+  const compose = readFileSync(new URL('../../deploy/docker-compose.nginx.yml', import.meta.url), 'utf8')
+  const spec = compose.match(/BOOKING_HOSTS: "([^"]+)"/)[1]
+  const service = spec.split(';').map((item) => {
+    const [id, rest] = item.split('=')
+    const parts = rest.split('|')
+    return { id, name: parts[0], langs: parts[2].split(',') }
+  })
+  assert.deepEqual(service, hosts.map(({ id, name, langs }) => ({ id, name, langs })))
+  for (const t of languages) for (const h of hosts) for (const l of h.langs) assert.ok(t.booking.langNames[l], `${t.lang}: name of language ${l}`)
+  for (const h of hosts) if (h.photo) assert.ok(existsSync(new URL(`./static${h.photo}`, import.meta.url)), h.photo)
 })
 
 test('estimate follows the price config', () => {

@@ -10,6 +10,7 @@ package booking
 import (
 	"fmt"
 	"net/mail"
+	"regexp"
 	"strings"
 	"time"
 
@@ -31,10 +32,34 @@ type Config struct {
 	DataFile     string                // BOOKING_DATA_FILE (/data/bookings.jsonl)
 	SiteOrigins  []string              // BOOKING_SITE_ORIGINS (https://arzthelfer.com): allowed Origin for POST
 
-	HostName  string // BOOKING_HOST_NAME (Hanna Bergen)
-	HostEmail string // BOOKING_HOST_EMAIL: gets every booking, replies of guests go here
+	// Hosts who hold the calls, each with an own calendar (slots are booked per host).
+	// BOOKING_HOSTS: "id=Name|email|langs;..." e.g.
+	//   hanna=Hanna Bergen|hanna@arzthelfer.com|de;alex=Alex Muster|alex@arzthelfer.com|ru,en
+	// Without it: one host "hanna" from BOOKING_HOST_NAME / BOOKING_HOST_EMAIL (German).
+	Hosts []Host
 
 	SMTP SMTPConfig
+}
+
+// Host holds intro calls in the given languages (ISO codes: de, en, ru, ...).
+type Host struct {
+	ID    string
+	Name  string
+	Email string // gets the host's bookings; guests' replies go here
+	Langs []string
+}
+
+// Host returns the host with the given id; "" means the first host.
+func (c Config) Host(id string) (Host, bool) {
+	if id == "" && len(c.Hosts) > 0 {
+		return c.Hosts[0], true
+	}
+	for _, h := range c.Hosts {
+		if h.ID == id {
+			return h, true
+		}
+	}
+	return Host{}, false
 }
 
 // SMTPConfig for outgoing mail. Empty Host disables mail (bookings are only stored and logged).
@@ -58,8 +83,6 @@ func LoadConfig(r *env.Reader) Config {
 		Retention:   r.Duration("BOOKING_RETENTION", 30*24*time.Hour),
 		DataFile:    r.String("BOOKING_DATA_FILE", "/data/bookings.jsonl"),
 		SiteOrigins: r.List("BOOKING_SITE_ORIGINS"),
-		HostName:    r.String("BOOKING_HOST_NAME", "Hanna Bergen"),
-		HostEmail:   r.String("BOOKING_HOST_EMAIL", "kontakt@arzthelfer.com"),
 		SMTP: SMTPConfig{
 			Host:     r.String("SMTP_HOST", ""),
 			Port:     r.Int("SMTP_PORT", 587),
@@ -102,9 +125,7 @@ func LoadConfig(r *env.Reader) Config {
 	if c.SlotLength < 10*time.Minute || c.DayEnd-c.DayStart < c.SlotLength {
 		r.Fail("BOOKING_SLOT_LENGTH / BOOKING_DAY_START / BOOKING_DAY_END: no slot fits into the day")
 	}
-	if _, err := mail.ParseAddress(c.HostEmail); err != nil {
-		r.Fail("BOOKING_HOST_EMAIL: %v", err)
-	}
+	c.Hosts = parseHosts(r)
 	if c.SMTP.Host != "" {
 		if _, err := mail.ParseAddress(c.SMTP.From); err != nil {
 			r.Fail("SMTP_FROM: %v", err)
@@ -125,4 +146,48 @@ func clock(r *env.Reader, name, def string) time.Duration {
 		t, _ = time.Parse("15:04", def)
 	}
 	return time.Duration(t.Hour())*time.Hour + time.Duration(t.Minute())*time.Minute
+}
+
+var hostID = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
+
+func parseHosts(r *env.Reader) []Host {
+	spec := r.String("BOOKING_HOSTS", "")
+	if spec == "" {
+		email := r.String("BOOKING_HOST_EMAIL", "kontakt@arzthelfer.com")
+		if _, err := mail.ParseAddress(email); err != nil {
+			r.Fail("BOOKING_HOST_EMAIL: %v", err)
+		}
+		return []Host{{ID: "hanna", Name: r.String("BOOKING_HOST_NAME", "Hanna Bergen"), Email: email, Langs: []string{"de"}}}
+	}
+	var hosts []Host
+	seen := map[string]bool{}
+	for _, item := range strings.Split(spec, ";") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		id, rest, ok := strings.Cut(item, "=")
+		parts := strings.Split(rest, "|")
+		id = strings.TrimSpace(id)
+		if !ok || len(parts) != 3 || !hostID.MatchString(id) || seen[id] {
+			r.Fail("BOOKING_HOSTS: %q must look like id=Name|email|de,en (id: a-z, 0-9, -; unique)", item)
+			continue
+		}
+		seen[id] = true
+		h := Host{ID: id, Name: strings.TrimSpace(parts[0]), Email: strings.TrimSpace(parts[1])}
+		if _, err := mail.ParseAddress(h.Email); err != nil || h.Name == "" {
+			r.Fail("BOOKING_HOSTS: %q: bad name or e-mail", item)
+			continue
+		}
+		for _, l := range strings.Split(parts[2], ",") {
+			if l = strings.TrimSpace(l); l != "" {
+				h.Langs = append(h.Langs, l)
+			}
+		}
+		hosts = append(hosts, h)
+	}
+	if len(hosts) == 0 {
+		r.Fail("BOOKING_HOSTS: no host")
+	}
+	return hosts
 }

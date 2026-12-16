@@ -85,8 +85,9 @@ services:
       LISTEN_ADDR: ":8080"
       METRICS_ADDR: "off"
       BOOKING_DATA_FILE: /data/bookings.jsonl
-      BOOKING_HOST_NAME: ${BOOKING_HOST_NAME:-Hanna Bergen}
-      BOOKING_HOST_EMAIL: ${BOOKING_HOST_EMAIL:-kontakt@arzthelfer.com}
+      # id=Name|e-mail|languages; ids and languages must match apps/site/hosts.mjs.
+      # E-mails: set in .env, e.g. BOOKING_HANNA_EMAIL=hanna@arzthelfer.com
+      BOOKING_HOSTS: "hanna=Hanna Bergen|${BOOKING_HANNA_EMAIL:-kontakt@arzthelfer.com}|de;daniel=Daniel Che|${BOOKING_DANIEL_EMAIL:-kontakt@arzthelfer.com}|ru,en"
       BOOKING_SITE_ORIGINS: ${BOOKING_SITE_ORIGINS:-https://arzthelfer.com,https://www.arzthelfer.com}
       BOOKING_WEEKDAYS: ${BOOKING_WEEKDAYS:-1,2,3,4,5}
       BOOKING_DAY_START: ${BOOKING_DAY_START:-09:00}

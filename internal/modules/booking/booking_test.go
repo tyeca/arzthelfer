@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/tyeca/arzthelfer/internal/platform/env"
 )
 
 func testConfig(t *testing.T) Config {
@@ -37,8 +39,10 @@ func testConfig(t *testing.T) Config {
 		Retention:    30 * 24 * time.Hour,
 		DataFile:     filepath.Join(t.TempDir(), "bookings.jsonl"),
 		SiteOrigins:  []string{"https://arzthelfer.com"},
-		HostName:     "Hanna Bergen",
-		HostEmail:    "kontakt@arzthelfer.com",
+		Hosts: []Host{
+			{ID: "hanna", Name: "Hanna Bergen", Email: "hanna@arzthelfer.com", Langs: []string{"de"}},
+			{ID: "alex", Name: "Alex Muster", Email: "alex@arzthelfer.com", Langs: []string{"ru", "en"}},
+		},
 	}
 }
 
@@ -96,7 +100,7 @@ func TestStoreNoDoubleBookingAndPurge(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := st.Add(Booking{Start: start, End: start.Add(30 * time.Minute), Name: "x"}, start); err == nil {
+			if _, err := st.Add(Booking{Host: "hanna", Start: start, End: start.Add(30 * time.Minute), Name: "x"}, start); err == nil {
 				mu.Lock()
 				ok++
 				mu.Unlock()
@@ -108,10 +112,13 @@ func TestStoreNoDoubleBookingAndPurge(t *testing.T) {
 		t.Fatalf("%d bookings for one slot", ok)
 	}
 	again, err := OpenStore(c.DataFile)
-	if err != nil || len(again.Taken()) != 1 {
-		t.Fatalf("reload: %v %v", again.Taken(), err)
+	if err != nil || len(again.Taken("hanna")) != 1 || len(again.Taken("alex")) != 0 {
+		t.Fatalf("reload: %v %v", again.Taken("hanna"), err)
 	}
-	if n, _ := again.Purge(start.Add(31*24*time.Hour), c.Retention); n != 1 {
+	if _, err := again.Add(Booking{Host: "alex", Start: start, End: start.Add(30 * time.Minute)}, start); err != nil {
+		t.Fatalf("other host, same time: %v", err)
+	}
+	if n, _ := again.Purge(start.Add(31*24*time.Hour), c.Retention); n != 2 {
 		t.Fatalf("purge removed %d", n)
 	}
 }
@@ -173,8 +180,46 @@ func TestHTTP(t *testing.T) {
 		t.Fatalf("double booking: %d", rec.Code)
 	}
 	svc.Wait(context.Background())
-	if len(fm.msgs) != 2 || fm.msgs[0].To != "anna@example.com" || fm.msgs[1].ReplyTo != "anna@example.com" || !strings.Contains(fm.msgs[0].Body, "Donnerstag, 17. Dezember 2026, 10:00–10:30 Uhr") {
+	if len(fm.msgs) != 2 || fm.msgs[0].To != "anna@example.com" || fm.msgs[1].To != "hanna@arzthelfer.com" || fm.msgs[1].ReplyTo != "anna@example.com" || !strings.Contains(fm.msgs[0].Body, "Donnerstag, 17. Dezember 2026, 10:00–10:30 Uhr") || !strings.Contains(fm.msgs[0].Body, "Hanna Bergen, auf Deutsch") {
 		t.Fatalf("mails: %+v", fm.msgs)
+	}
+
+	// Second host: the same time is free, Russian call, mail goes to that host.
+	alex := map[string]any{"host": "alex", "call_lang": "ru", "start": "2026-12-17T10:00", "name": "Dr. Boris", "practice": "Praxis B", "email": "b@example.com", "lang": "en", "privacy": true}
+	if rec := post("https://arzthelfer.com", alex); rec.Code != http.StatusCreated {
+		t.Fatalf("second host: %d %s", rec.Code, rec.Body)
+	}
+	svc.Wait(context.Background())
+	if fm.msgs[3].To != "alex@arzthelfer.com" || !strings.Contains(fm.msgs[2].Body, "Alex Muster, in Russian") {
+		t.Fatalf("second host mails: %+v", fm.msgs[2:])
+	}
+	alex["call_lang"], alex["start"] = "de", "2026-12-17T11:00"
+	if rec := post("https://arzthelfer.com", alex); rec.Code != 400 || !strings.Contains(rec.Body.String(), "call_lang") {
+		t.Fatalf("language the host does not speak: %d %s", rec.Code, rec.Body)
+	}
+	alex["host"] = "nobody"
+	if rec := post("https://arzthelfer.com", alex); rec.Code != 400 {
+		t.Fatalf("unknown host: %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/booking/slots?month=2026-12&host=alex", nil))
+	if !strings.Contains(rec.Body.String(), `"host":"alex"`) || strings.Contains(rec.Body.String(), `"10:00"`) && !strings.Contains(rec.Body.String(), `"2026-12-17":["10:30"`) {
+		t.Fatalf("alex slots: %s", rec.Body)
+	}
+}
+
+func TestParseHosts(t *testing.T) {
+	t.Setenv("BOOKING_HOSTS", "hanna=Hanna Bergen|hanna@arzthelfer.com|de; alex=Alex Muster|alex@arzthelfer.com|ru,en")
+	r := &env.Reader{}
+	hosts := parseHosts(r)
+	if r.Err() != nil || len(hosts) != 2 || hosts[1].ID != "alex" || len(hosts[1].Langs) != 2 {
+		t.Fatalf("%+v %v", hosts, r.Err())
+	}
+	t.Setenv("BOOKING_HOSTS", "Bad Id=x|nope|de")
+	r = &env.Reader{}
+	parseHosts(r)
+	if r.Err() == nil {
+		t.Fatal("bad spec accepted")
 	}
 }
 

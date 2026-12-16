@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/mail"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -64,6 +65,7 @@ func (s *Service) Purge() {
 }
 
 type slotsResponse struct {
+	Host        string              `json:"host"`
 	Timezone    string              `json:"timezone"`
 	SlotMinutes int                 `json:"slot_minutes"`
 	Month       string              `json:"month"`
@@ -73,6 +75,11 @@ type slotsResponse struct {
 }
 
 func (s *Service) handleSlots(w http.ResponseWriter, r *http.Request) {
+	host, ok := s.cfg.Host(r.URL.Query().Get("host"))
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_host"})
+		return
+	}
 	now := s.now().In(s.cfg.Location)
 	month := r.URL.Query().Get("month")
 	if month == "" {
@@ -84,6 +91,7 @@ func (s *Service) handleSlots(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := slotsResponse{
+		Host:        host.ID,
 		Timezone:    s.cfg.Location.String(),
 		SlotMinutes: int(s.cfg.SlotLength / time.Minute),
 		Month:       m.Format("2006-01"),
@@ -91,7 +99,7 @@ func (s *Service) handleSlots(w http.ResponseWriter, r *http.Request) {
 		Last:        now.Add(s.cfg.Horizon).Format(time.DateOnly),
 		Days:        map[string][]string{},
 	}
-	taken := s.store.Taken()
+	taken := s.store.Taken(host.ID)
 	for d := m; d.Month() == m.Month(); d = d.AddDate(0, 0, 1) {
 		for _, t := range s.cfg.Slots(d, now, taken) {
 			k := d.Format(time.DateOnly)
@@ -103,7 +111,9 @@ func (s *Service) handleSlots(w http.ResponseWriter, r *http.Request) {
 }
 
 type bookRequest struct {
-	Start    string `json:"start"` // local time "2026-12-17T09:00"
+	Host     string `json:"host"`      // host id; "" = first host
+	CallLang string `json:"call_lang"` // language of the call, one of the host's; "" = host's first
+	Start    string `json:"start"`     // local time "2026-12-17T09:00"
 	Name     string `json:"name"`
 	Practice string `json:"practice"`
 	Email    string `json:"email"`
@@ -180,7 +190,12 @@ func (s *Service) validate(req bookRequest, now time.Time) (Booking, []string) {
 		}
 		return v
 	}
+	host, ok := s.cfg.Host(req.Host)
+	if !ok {
+		bad = append(bad, "host")
+	}
 	b := Booking{
+		Host:     host.ID,
 		Name:     noCRLF(clean(req.Name, 100, "name", true)),
 		Practice: noCRLF(clean(req.Practice, 150, "practice", true)),
 		Phone:    noCRLF(clean(req.Phone, 40, "phone", false)),
@@ -189,6 +204,15 @@ func (s *Service) validate(req bookRequest, now time.Time) (Booking, []string) {
 	}
 	if req.Lang == "en" {
 		b.Lang = "en"
+	}
+	if ok {
+		b.CallLang = host.Langs[0]
+		if req.CallLang != "" {
+			if !slices.Contains(host.Langs, req.CallLang) {
+				bad = append(bad, "call_lang")
+			}
+			b.CallLang = req.CallLang
+		}
 	}
 	if a, err := mail.ParseAddress(strings.TrimSpace(req.Email)); err != nil || a.Name != "" || len(a.Address) > 254 {
 		bad = append(bad, "email")
@@ -214,11 +238,12 @@ func (s *Service) notify(b Booking) {
 		return
 	}
 	now := s.now()
-	gs, gb, gsum, gdesc := guestMail(b, s.cfg)
-	hs, hb, hsum, hdesc := hostMail(b, s.cfg)
+	host, _ := s.cfg.Host(b.Host)
+	gs, gb, gsum, gdesc := guestMail(b, host, s.cfg.Location)
+	hs, hb, hsum, hdesc := hostMail(b, s.cfg.Location)
 	msgs := []Message{
-		{To: b.Email, ToName: b.Name, ReplyTo: s.cfg.HostEmail, Subject: gs, Body: gb, ICS: ICS(b, gsum, gdesc, s.cfg.HostEmail, now)},
-		{To: s.cfg.HostEmail, ToName: s.cfg.HostName, ReplyTo: b.Email, Subject: hs, Body: hb, ICS: ICS(b, hsum, hdesc, s.cfg.HostEmail, now)},
+		{To: b.Email, ToName: b.Name, ReplyTo: host.Email, Subject: gs, Body: gb, ICS: ICS(b, gsum, gdesc, host.Email, now)},
+		{To: host.Email, ToName: host.Name, ReplyTo: b.Email, Subject: hs, Body: hb, ICS: ICS(b, hsum, hdesc, host.Email, now)},
 	}
 	s.wg.Add(1)
 	go func() {

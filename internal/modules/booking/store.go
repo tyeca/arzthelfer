@@ -16,6 +16,7 @@ import (
 // Booking of one intro call. Only business contact details, no patient data.
 type Booking struct {
 	ID        string    `json:"id"`
+	Host      string    `json:"host"`
 	Start     time.Time `json:"start"`
 	End       time.Time `json:"end"`
 	Name      string    `json:"name"`
@@ -23,7 +24,8 @@ type Booking struct {
 	Email     string    `json:"email"`
 	Phone     string    `json:"phone,omitempty"`
 	Note      string    `json:"note,omitempty"`
-	Lang      string    `json:"lang"`
+	Lang      string    `json:"lang"`                // language of the website (and e-mails)
+	CallLang  string    `json:"call_lang,omitempty"` // language of the call
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -56,18 +58,26 @@ func OpenStore(path string) (*Store, error) {
 		if err := json.Unmarshal(sc.Bytes(), &b); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
+		if b.Host == "" {
+			b.Host = defaultHost // written before there were several hosts
+		}
 		s.bookings = append(s.bookings, b)
 	}
 	return s, sc.Err()
 }
 
-// Taken returns the start times (unix seconds) of all booked slots.
-func (s *Store) Taken() map[int64]bool {
+// defaultHost owns bookings stored before hosts existed.
+const defaultHost = "hanna"
+
+// Taken returns the start times (unix seconds) of the host's booked slots.
+func (s *Store) Taken(host string) map[int64]bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make(map[int64]bool, len(s.bookings))
+	out := map[int64]bool{}
 	for _, b := range s.bookings {
-		out[b.Start.Unix()] = true
+		if b.Host == host {
+			out[b.Start.Unix()] = true
+		}
 	}
 	return out
 }
@@ -77,7 +87,7 @@ func (s *Store) Add(b Booking, now time.Time) (Booking, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, x := range s.bookings {
-		if x.Start.Equal(b.Start) {
+		if x.Host == b.Host && x.Start.Equal(b.Start) {
 			return Booking{}, ErrSlotTaken
 		}
 	}
