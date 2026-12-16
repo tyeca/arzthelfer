@@ -6,7 +6,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     // Local development: forward API calls to the Go api (go run ./apps/api).
-    proxy: { '/api': 'http://localhost:8080' },
+    proxy: { '/v1': 'http://localhost:8080', '/api': 'http://localhost:8080' },
   },
   build: {
     // No source maps in production images: they expose the full source.

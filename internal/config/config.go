@@ -12,8 +12,12 @@ import (
 
 type Config struct {
 	// HTTP (listen address, proxies and timeouts: see platform/httpserver)
-	PublicBaseURL string // e.g. "https://calls.example.de" (no trailing slash)
-	AdminToken    string // bearer token for /api/*
+	PublicBaseURL string // e.g. "https://api.arzthelfer.com" (no trailing slash)
+	// HooksBaseURL is where Twilio and OpenAI send webhooks, e.g.
+	// "https://hooks.arzthelfer.com" (paths /twilio/status and /openai).
+	// Empty = the legacy PUBLIC_BASE_URL/webhooks/... paths.
+	HooksBaseURL string
+	AdminToken   string // bearer token for /api/*
 
 	// Twilio
 	TwilioAccountSID string
@@ -55,6 +59,7 @@ type Config struct {
 func Load(r *env.Reader) (*Config, error) {
 	c := &Config{
 		PublicBaseURL:       strings.TrimRight(r.Required("PUBLIC_BASE_URL"), "/"),
+		HooksBaseURL:        strings.TrimRight(r.String("HOOKS_BASE_URL", ""), "/"),
 		AdminToken:          r.RequiredSecret("ADMIN_TOKEN"),
 		TwilioAccountSID:    r.Required("TWILIO_ACCOUNT_SID"),
 		TwilioAuthToken:     r.RequiredSecret("TWILIO_AUTH_TOKEN"),
@@ -94,6 +99,9 @@ func Load(r *env.Reader) (*Config, error) {
 	}
 	if c.PublicBaseURL != "" && !strings.HasPrefix(c.PublicBaseURL, "https://") {
 		r.Fail("PUBLIC_BASE_URL must start with https://")
+	}
+	if c.HooksBaseURL != "" && !strings.HasPrefix(c.HooksBaseURL, "https://") {
+		r.Fail("HOOKS_BASE_URL must start with https://")
 	}
 	if c.CallHourFrom < 0 || c.CallHourTo > 24 || c.CallHourFrom >= c.CallHourTo {
 		r.Fail("CALL_HOUR_FROM/CALL_HOUR_TO must satisfy 0 <= from < to <= 24")

@@ -12,7 +12,7 @@ Der intelligente Telefonassistent für Arztpraxen.
 ## Как это работает
 
 ```
-curl POST /api/calls
+curl POST /v1/calls
         │
         ▼
   api (Go) ──── Twilio Calls API ────► телефон пациента (+49…)
@@ -64,7 +64,7 @@ curl POST /api/calls
 2. **Project ID:** Settings → Project → General → `proj_…` → в `OPENAI_PROJECT_ID`.
 3. **API key:** создайте ключ **внутри этого проекта** (Settings → Project → API keys) → в `OPENAI_API_KEY`. Ключ из другого проекта не сможет принять звонок.
 4. **Webhook:** Settings → Project → **Webhooks** → *Create*:
-   - URL: `https://call.tyeca.dev/webhooks/openai`
+   - URL: `https://hooks.arzthelfer.com/openai` (прототип: `https://call.tyeca.dev/webhooks/openai`)
    - Событие: `realtime.call.incoming`
    - Сохраните и скопируйте **Signing secret** (`whsec_…`) → в `OPENAI_WEBHOOK_SECRET`. Его показывают один раз.
 5. Проверьте, что на балансе есть деньги (Settings → Billing).
@@ -150,6 +150,36 @@ curl https://call.tyeca.dev/healthz      # должно вернуть: ok
 Логи: `sudo docker compose -f deploy/docker-compose.nginx.yml logs -f api`.
 Обновление: `git pull && sudo docker compose -f deploy/docker-compose.nginx.yml --env-file .env up -d --build`.
 
+### Адреса arzthelfer.com через HestiaCP
+
+Основные адреса продукта. Домены заводятся в панели HestiaCP (Web → Add Web Domain, SSL + Let's Encrypt), а скрипт переключает их nginx-шаблон на наши контейнеры. Корневой `arzthelfer.com` (будущий сайт) и остальные сайты не трогаются. Прототип на `call.tyeca.dev` продолжает работать: тот же контейнер отвечает и на старые пути `/api/…` и `/webhooks/…`.
+
+| Адрес | Куда | Что открыто наружу |
+|---|---|---|
+| `https://api.arzthelfer.com` | api (`127.0.0.1:8090`) | `/v1/…`, `/healthz` |
+| `https://hooks.arzthelfer.com` | api (`127.0.0.1:8090`) | `POST /twilio/status`, `POST /openai`, `/healthz` |
+| `https://app.arzthelfer.com` | web (`127.0.0.1:8091`) | панель; `/v1/…` уходит в api (тот же адрес, без CORS) |
+
+В `.env`:
+
+```
+PUBLIC_BASE_URL=https://api.arzthelfer.com
+HOOKS_BASE_URL=https://hooks.arzthelfer.com
+```
+
+Запуск и подключение доменов:
+
+```bash
+cd /opt/arzthelfer
+sudo docker compose -f deploy/docker-compose.nginx.yml --env-file .env up -d --build api
+sudo docker compose -f deploy/docker-compose.nginx.yml --env-file .env up -d --build web
+sudo bash deploy/hestia/install.sh
+```
+
+Шаблоны лежат в `deploy/hestia/` и копируются в `/usr/local/hestia/data/templates/web/nginx/`. Hestia сама продлевает сертификаты. Вернуть поддомен на обычный шаблон: `sudo /usr/local/hestia/bin/v-change-web-domain-proxy-tpl <пользователь> api.arzthelfer.com default`.
+
+В Twilio ничего менять не нужно: адрес для статусов звонка сервис передаёт Twilio сам при каждом звонке (`HOOKS_BASE_URL/twilio/status`). В OpenAI поменяйте URL вебхука на `https://hooks.arzthelfer.com/openai` (Шаг 2).
+
 ### Вариант Б: чистый VPS с Traefik
 
 ```bash
@@ -169,7 +199,7 @@ curl https://calls.ваш-домен.de/healthz      # должно вернут
 ```bash
 export TOKEN=ваш_ADMIN_TOKEN
 
-curl -s -X POST https://call.tyeca.dev/api/calls \
+curl -s -X POST https://api.arzthelfer.com/v1/calls \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -189,7 +219,7 @@ curl -s -X POST https://call.tyeca.dev/api/calls \
 Результат:
 
 ```bash
-curl -s https://call.tyeca.dev/api/calls/<id> -H "Authorization: Bearer $TOKEN"
+curl -s https://api.arzthelfer.com/v1/calls/<id> -H "Authorization: Bearer $TOKEN"
 ```
 
 ```json
@@ -218,7 +248,7 @@ sudo docker compose -f deploy/docker-compose.nginx.yml cp api:/data/calls.jsonl 
 Вместо напоминания AI может передать короткое личное сообщение. Он представляется виртуальным ассистентом Arzthelfer AI и уточняет имя собеседника. После подтверждения сервер сам запускает ответ, в котором AI произносит `message` почти дословно. `message_delivered` засчитывается, только если этот ответ прозвучал до конца. Поля `practice_name` и `appointment_at` для этого сценария не нужны.
 
 ```bash
-curl -s -X POST https://call.tyeca.dev/api/calls \
+curl -s -X POST https://api.arzthelfer.com/v1/calls \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"to":"+49170xxxxxxx","scenario":"message","patient_name":"Hanna Bergen",
        "message":"Ihre Idee beginnt Wirklichkeit zu werden: Dies ist der erste echte Anruf Ihres KI-Telefonassistenten."}'
