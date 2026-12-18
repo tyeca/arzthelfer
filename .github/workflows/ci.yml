@@ -158,6 +158,7 @@ jobs:
             APP=${{ matrix.app }}
             VERSION=${{ github.sha }}
             COMMIT=${{ github.sha }}
+            SECURITY_UPDATES_ID=${{ github.run_id }}-${{ github.run_attempt }}
           tags: arzthelfer-${{ matrix.app }}:ci
           load: true
           push: false

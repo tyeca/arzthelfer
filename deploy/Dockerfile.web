@@ -11,8 +11,11 @@ RUN npm run build
 
 FROM public.ecr.aws/nginx/nginx-unprivileged:1.30.7-alpine@sha256:0c53a1f2890c3526bfd201440f0fd3970e5b78f80630f58284aad0d34b5ec7bd
 # Apply Alpine security fixes released after the base image was built.
+# CI passes a new SECURITY_UPDATES_ID on every run, so this layer is never
+# reused from the build cache (a cached layer would miss today's fixes).
+ARG SECURITY_UPDATES_ID=manual
 USER root
-RUN apk upgrade --no-cache
+RUN echo "security updates: ${SECURITY_UPDATES_ID}" && apk upgrade --no-cache
 COPY deploy/nginx/web.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /web/dist /usr/share/nginx/html
 USER 101
