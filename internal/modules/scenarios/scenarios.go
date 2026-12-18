@@ -12,7 +12,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
+	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -39,6 +43,112 @@ type Definition struct {
 	Handoff         string   `json:"handoff"`
 	AllowedOutcomes []string `json:"allowed_outcomes"`
 	Settings        Settings `json:"settings"`
+	// Script: what the assistant says, as the practice wrote it (German;
+	// the assistant says it in the call language). Empty fields use
+	// DefaultScript. The API always returns the effective texts.
+	Script Script `json:"script"`
+}
+
+// Script is the editable wording of a call. Placeholders: {praxis} (e.g.
+// "der Hausarztpraxis Dr. Müller"), {patient} (full name), {termin}
+// (appointment date and time, only in Request).
+type Script struct {
+	Greeting string `json:"greeting"` // first sentence; must say it is a KI-Assistent
+	Request  string `json:"request"`  // the actual concern, only after the identity check
+	Closing  string `json:"closing"`  // goodbye
+}
+
+// DefaultScript is the built-in wording of a scenario kind.
+func DefaultScript(kind string) Script {
+	s := Script{
+		Greeting: "Guten Tag, hier ist der virtuelle Telefonassistent {praxis}. Ich bin ein KI-Assistent. Spreche ich mit {patient}?",
+		Closing:  "Vielen Dank, auf Wiederhören.",
+	}
+	switch kind {
+	case KindConfirmation:
+		s.Request = "Sie haben am {termin} einen Termin in der Praxis. Ich rufe an, um den Termin zu bestätigen. Kommen Sie zu diesem Termin?"
+	case KindCancellation:
+		s.Request = "Leider muss die Praxis Ihren Termin am {termin} absagen. Das tut uns leid."
+	case KindCallback:
+		s.Request = "Die Praxis möchte Sie gern zurückrufen. Wann sind Sie in den nächsten Tagen gut erreichbar?"
+	case KindMessage:
+		s.Request = "" // the message itself comes with each task
+	default:
+		s.Request = "Ich möchte Sie an Ihren Termin am {termin} erinnern. Können Sie den Termin wahrnehmen?"
+	}
+	return s
+}
+
+// withDefaults fills empty script fields with the built-in wording.
+func (s Script) withDefaults(kind string) Script {
+	d := DefaultScript(kind)
+	if strings.TrimSpace(s.Greeting) == "" {
+		s.Greeting = d.Greeting
+	}
+	if strings.TrimSpace(s.Request) == "" || kind == KindMessage {
+		s.Request = d.Request
+	}
+	if strings.TrimSpace(s.Closing) == "" {
+		s.Closing = d.Closing
+	}
+	return s
+}
+
+// ScriptPatch: a nil field stays, an empty string restores the default.
+type ScriptPatch struct {
+	Greeting *string `json:"greeting"`
+	Request  *string `json:"request"`
+	Closing  *string `json:"closing"`
+}
+
+const maxScriptLen = 600
+
+var (
+	placeholderRe = regexp.MustCompile(`\{[^{}]*\}`)
+	aiNoticeRe    = regexp.MustCompile(`(?i)\b(ki|künstliche[nr]? intelligenz)\b`)
+)
+
+// validateScriptText checks one text; allowed lists the placeholders it may use.
+func validateScriptText(field, text string, allowed ...string) error {
+	if utf8.RuneCountInString(text) > maxScriptLen {
+		return httpjson.Errf(http.StatusUnprocessableEntity, "invalid_script", "%s: at most %d characters", field, maxScriptLen)
+	}
+	for _, ph := range placeholderRe.FindAllString(text, -1) {
+		if !slices.Contains(allowed, ph) {
+			return httpjson.Errf(http.StatusUnprocessableEntity, "invalid_script_placeholder", "%s: placeholder %s is not allowed here", field, ph)
+		}
+	}
+	return nil
+}
+
+func (in *ScriptPatch) validate(kind string) error {
+	if in == nil {
+		return nil
+	}
+	if in.Greeting != nil && strings.TrimSpace(*in.Greeting) != "" {
+		g := *in.Greeting
+		if err := validateScriptText("greeting", g, "{praxis}", "{patient}"); err != nil {
+			return err
+		}
+		// EU AI Act Art. 50(1): the callee must hear at once that this is an AI.
+		if !aiNoticeRe.MatchString(g) {
+			return httpjson.Errf(http.StatusUnprocessableEntity, "script_needs_ai_notice", "greeting must say that the caller is a KI-Assistent")
+		}
+	}
+	if in.Request != nil {
+		if kind == KindMessage && strings.TrimSpace(*in.Request) != "" {
+			return httpjson.Errf(http.StatusUnprocessableEntity, "invalid_script", "the message scenario takes its text from each task")
+		}
+		if err := validateScriptText("request", *in.Request, "{praxis}", "{patient}", "{termin}"); err != nil {
+			return err
+		}
+	}
+	if in.Closing != nil {
+		if err := validateScriptText("closing", *in.Closing, "{praxis}", "{patient}"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Scenario is the API representation.
@@ -132,6 +242,7 @@ func Scan(row pgx.Row) (Scenario, error) {
 	if s.Definition.Questions == nil {
 		s.Definition.Questions = []string{}
 	}
+	s.Definition.Script = s.Definition.Script.withDefaults(s.Kind)
 	return s, nil
 }
 
@@ -177,9 +288,10 @@ func (r *Repo) Get(ctx context.Context, p auth.Principal, id string) (Scenario, 
 
 // Patch is what a practice admin may change.
 type Patch struct {
-	Active       *bool  `json:"active"`
-	MaxAttempts  *int   `json:"max_attempts"`
-	RetryMinutes *[]int `json:"retry_minutes"`
+	Active       *bool        `json:"active"`
+	MaxAttempts  *int         `json:"max_attempts"`
+	RetryMinutes *[]int       `json:"retry_minutes"`
+	Script       *ScriptPatch `json:"script"`
 }
 
 // Update applies a patch.
@@ -212,12 +324,40 @@ func (r *Repo) Update(ctx context.Context, p auth.Principal, id string, in Patch
 		if in.RetryMinutes != nil {
 			s.Definition.Settings.RetryMinutes = *in.RetryMinutes
 		}
+		if err := in.Script.validate(s.Kind); err != nil {
+			return err
+		}
+		// Store only texts that differ from the built-in wording, so better
+		// defaults later reach every practice that did not change them.
+		stored := s.Definition.Script
+		d := DefaultScript(s.Kind)
+		if in.Script != nil {
+			if in.Script.Greeting != nil {
+				stored.Greeting = strings.TrimSpace(*in.Script.Greeting)
+			}
+			if in.Script.Request != nil {
+				stored.Request = strings.TrimSpace(*in.Script.Request)
+			}
+			if in.Script.Closing != nil {
+				stored.Closing = strings.TrimSpace(*in.Script.Closing)
+			}
+		}
+		if stored.Greeting == d.Greeting {
+			stored.Greeting = ""
+		}
+		if stored.Request == d.Request {
+			stored.Request = ""
+		}
+		if stored.Closing == d.Closing {
+			stored.Closing = ""
+		}
+		s.Definition.Script = stored
 		def, _ := json.Marshal(s.Definition)
 		if s, err = Scan(tx.QueryRow(ctx, "UPDATE scenarios SET active = $2, max_attempts = $3, definition = $4 WHERE id = $1 RETURNING "+selectCols,
 			id, s.Active, s.MaxAttempts, def)); err != nil {
 			return err
 		}
-		return auth.Audit(ctx, tx, p, "scenario.update", "scenario", id, clientIP, map[string]any{"active": s.Active, "max_attempts": s.MaxAttempts})
+		return auth.Audit(ctx, tx, p, "scenario.update", "scenario", id, clientIP, map[string]any{"active": s.Active, "max_attempts": s.MaxAttempts, "script_changed": in.Script != nil})
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, httpjson.ErrNotFound

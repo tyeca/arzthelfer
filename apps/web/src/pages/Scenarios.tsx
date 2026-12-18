@@ -2,7 +2,7 @@ import { CheckCircle2, Flag, Headphones, Maximize2, MessageSquare, PhoneOff, Use
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useApi } from '../api/context'
 import { outcomeLabel, scenarioKindLabels } from '../api/labels'
-import type { Scenario } from '../api/types'
+import type { Scenario, ScenarioScript } from '../api/types'
 import { useMe } from '../auth/useAuth'
 import { Badge, FormError, LoadState, PageHeader } from '../components/ui'
 import { buildFlow, layout, retryText, type FlowNode, type NodeKind, type Placed } from '../lib/flow'
@@ -177,6 +177,9 @@ function Config({ scenario, node, onClose, onSaved }: { scenario: Scenario; node
   const [active, setActive] = useState(scenario.active)
   const [maxAttempts, setMaxAttempts] = useState(scenario.max_attempts ?? 3)
   const [retry, setRetry] = useState<number[]>(scenario.definition.settings?.retry_minutes ?? [30, 120])
+  const initialScript: ScenarioScript = { greeting: '', request: '', closing: '', ...scenario.definition.script }
+  const [script, setScript] = useState<ScenarioScript>(initialScript)
+  const scriptDirty = (['greeting', 'request', 'closing'] as const).some((k) => script[k] !== initialScript[k])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const [saved, setSaved] = useState(false)
@@ -184,14 +187,20 @@ function Config({ scenario, node, onClose, onSaved }: { scenario: Scenario; node
   const dirty =
     active !== scenario.active ||
     maxAttempts !== (scenario.max_attempts ?? 3) ||
-    retry.join(',') !== (scenario.definition.settings?.retry_minutes ?? [30, 120]).join(',')
+    retry.join(',') !== (scenario.definition.settings?.retry_minutes ?? [30, 120]).join(',') ||
+    scriptDirty
 
   async function save() {
     setBusy(true)
     setError(null)
     setSaved(false)
     try {
-      await api.updateScenario(scenario.id, { active, max_attempts: maxAttempts, retry_minutes: retry })
+      await api.updateScenario(scenario.id, {
+        active,
+        max_attempts: maxAttempts,
+        retry_minutes: retry,
+        ...(scriptDirty && { script: scenario.kind === 'message' ? { greeting: script.greeting, closing: script.closing } : script }),
+      })
       setSaved(true)
       onSaved()
     } catch (e) {
@@ -293,6 +302,27 @@ function Config({ scenario, node, onClose, onSaved }: { scenario: Scenario; node
           </div>
           <span className="hint">Aktuell: {retryText(retry)}</span>
         </div>
+        <div className="config-section">
+          <h3>Gesprächstexte</h3>
+          <p className="muted small">
+            Auf Deutsch schreiben. Spricht die Person Englisch, Russisch oder Türkisch, sagt der Assistent dasselbe in ihrer Sprache. Platzhalter: {'{praxis}'}, {'{patient}'}, im
+            Anliegen auch {'{termin}'}. Leeres Feld = Standardtext.
+          </p>
+          <label>
+            Begrüßung (muss sagen, dass ein KI-Assistent anruft)
+            <textarea rows={3} maxLength={600} disabled={!canEdit} value={script.greeting} onChange={(e) => setScript((s) => ({ ...s, greeting: e.target.value }))} />
+          </label>
+          {scenario.kind !== 'message' && (
+            <label>
+              Anliegen (erst nach bestätigter Identität)
+              <textarea rows={4} maxLength={600} disabled={!canEdit} value={script.request} onChange={(e) => setScript((s) => ({ ...s, request: e.target.value }))} />
+            </label>
+          )}
+          <label>
+            Verabschiedung
+            <textarea rows={2} maxLength={600} disabled={!canEdit} value={script.closing} onChange={(e) => setScript((s) => ({ ...s, closing: e.target.value }))} />
+          </label>
+        </div>
         <FormError error={error} />
         {canEdit && (
           <div className="form-actions">
@@ -306,7 +336,7 @@ function Config({ scenario, node, onClose, onSaved }: { scenario: Scenario; node
             )}
           </div>
         )}
-        <p className="muted small">Gesprächstexte werden vom Arzthelfer-Team rechtlich geprüft und freigegeben. Änderungswünsche gern an den Support.</p>
+        <p className="muted small">Feste Regeln gelten immer, egal was hier steht: Hinweis auf KI, keine Details vor der Identitätsprüfung, keine medizinischen Auskünfte, Notruf 112.</p>
       </div>
     </aside>
   )

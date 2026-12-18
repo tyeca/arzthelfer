@@ -47,9 +47,9 @@
 ## Szenarien
 
 - `GET /v1/scenarios`, `GET /v1/scenarios/{id}`
-- `PATCH /v1/scenarios/{id}` `{active?, max_attempts?, retry_minutes?}` (только `practice_admin`)
+- `PATCH /v1/scenarios/{id}` `{active?, max_attempts?, retry_minutes?, script?: {greeting?, request?, closing?}}` (только `practice_admin`). Пустая строка в `script` возвращает стандартный текст. `422 script_needs_ai_notice` (в приветствии нет «KI»), `invalid_script_placeholder`, `invalid_script`
 
-`Scenario = {id, key, version, name, kind: "reminder"|"confirmation"|"cancellation"|"callback"|"message", active, definition: {goal, greeting, questions: string[], handoff, allowed_outcomes: string[], settings: {retry_minutes: number[]}}, updated_at}`
+`Scenario = {id, key, version, name, kind: "reminder"|"confirmation"|"cancellation"|"callback"|"message", active, definition: {goal, greeting, questions: string[], handoff, allowed_outcomes: string[], settings: {retry_minutes: number[]}, script: {greeting, request, closing}}, updated_at}` (`script` всегда с действующими текстами, включая стандартные)
 
 ## Aufgaben (call_tasks)
 
