@@ -5,6 +5,10 @@
 //	admin create-tenant -slug praxis-mueller -name "Hausarztpraxis Dr. Müller"
 //	admin create-user   -tenant praxis-mueller -email anna@example.de -name "Anna Schmidt" [-role staff]
 //	admin seed-demo     -email you@example.de [-test-phone +49170...] [-test-name "Max Muster"]
+//	admin add-tester    -slug test-dr-keller -practice "Praxis Dr. Keller (Test)" -email keller@example.de -name "Dr. Lena Keller" -phone +49170...
+//	admin allow-number  -phone +49170... -label "Tester Dr. Keller"
+//	admin disallow-number -phone +49170...
+//	admin list-allowed
 //
 // Passwords are generated and printed once; only an argon2id hash is stored.
 package main
@@ -39,7 +43,7 @@ func main() { app.Main("admin", run) }
 
 func run(ctx context.Context, a *app.App) error {
 	if len(os.Args) < 2 {
-		return errors.New("usage: admin create-tenant | create-user | seed-demo (see -h of each)")
+		return errors.New("usage: admin create-tenant | create-user | seed-demo | add-tester | allow-number | disallow-number | list-allowed (see -h of each)")
 	}
 	url := a.Env.RequiredSecret("MIGRATE_DATABASE_URL")
 	keys := fieldcrypto.FromEnv(a.Env)
@@ -101,6 +105,60 @@ func run(ctx context.Context, a *app.App) error {
 			return errors.New("-email is required")
 		}
 		return seedDemo(ctx, db, keys, *email, *phone, *testName)
+
+	case "add-tester":
+		slug := fs.String("slug", "", "short id of the tester's own test practice, e.g. test-dr-keller")
+		practice := fs.String("practice", "", "practice name as the assistant says it, e.g. \"Praxis Dr. Keller\"")
+		email := fs.String("email", "", "tester's login e-mail")
+		name := fs.String("name", "", "tester's full name (the assistant asks for it on the call)")
+		phone := fs.String("phone", "", "tester's own phone (+49...), the assistant calls it")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if *slug == "" || *practice == "" || *email == "" || *name == "" || *phone == "" {
+			return errors.New("-slug, -practice, -email, -name and -phone are required")
+		}
+		return addTester(ctx, db, keys, *slug, *practice, *email, *name, *phone)
+
+	case "allow-number":
+		phone := fs.String("phone", "", "German number (+49...) the platform may dial")
+		label := fs.String("label", "", "who this is, e.g. \"Tester Dr. Keller\" (shown by list-allowed)")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		n, err := tasks.AllowNumber(ctx, db, keys, *phone, *label)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Nummer freigegeben: %s\n", maskPhone(n))
+		return nil
+
+	case "disallow-number":
+		phone := fs.String("phone", "", "number to remove from the allowlist")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		ok, err := tasks.DisallowNumber(ctx, db, keys, *phone)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			fmt.Println("Nummer war nicht freigegeben.")
+			return nil
+		}
+		fmt.Println("Nummer gesperrt.")
+		return nil
+
+	case "list-allowed":
+		list, err := tasks.ListAllowed(ctx, db)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%d freigegebene Nummer(n) (die Nummern selbst werden nicht gespeichert):\n", len(list))
+		for _, a := range list {
+			fmt.Printf("  %s  %s\n", a.AddedAt.Format("2006-01-02"), a.Label)
+		}
+		return nil
 	}
 	return fmt.Errorf("unknown command %q", cmd)
 }
@@ -117,6 +175,50 @@ func printLogin(email, pw string) {
 	fmt.Println("  Passwort:", pw)
 	fmt.Println("  (wird nur jetzt angezeigt, bitte sicher speichern)")
 	fmt.Println("")
+}
+
+// maskPhone shows only the start and the last digits of a number.
+func maskPhone(n string) string {
+	if len(n) < 8 {
+		return "***"
+	}
+	return n[:5] + strings.Repeat("*", len(n)-8) + n[len(n)-3:]
+}
+
+// addTester gives a volunteer (e.g. a doctor trying the product) a test
+// practice of their own: a practice_admin login, the default scenarios, the
+// tester as the only patient (with consent) and their number on the dial
+// allowlist. Running it again resets the password and keeps the data.
+func addTester(ctx context.Context, db *pgxpool.Pool, keys *fieldcrypto.Keyring, slug, practice, email, name, phone string) error {
+	n, ok := patients.NormalizePhone(phone)
+	if !ok || !patients.IsGermanE164(n) {
+		return tasks.ErrInvalidNumber
+	}
+	tenantID, err := tenants.CreateTenant(ctx, db, slug, practice)
+	if err != nil {
+		return err
+	}
+	if err := scenarios.EnsureDefaults(ctx, db, tenantID); err != nil {
+		return err
+	}
+	pw := newPassword()
+	userID, err := tenants.UpsertUser(ctx, db, tenantID, email, name, auth.RolePracticeAdmin, pw)
+	if err != nil {
+		return err
+	}
+	pr := auth.Principal{TenantID: tenantID, UserID: userID, Role: auth.RolePracticeAdmin}
+	repo := &patients.Repo{DB: db, Keys: keys}
+	granted, source, lang := patients.ConsentGranted, "paper", "de"
+	if _, err := repo.Create(ctx, pr, patients.Input{FullName: &name, Phone: &n, PreferredLanguage: &lang, CallConsent: &granted, ConsentSource: &source}, ""); err != nil &&
+		!strings.Contains(err.Error(), "duplicate_phone") {
+		return fmt.Errorf("tester as patient: %w", err)
+	}
+	if _, err := tasks.AllowNumber(ctx, db, keys, n, "Tester "+name+" ("+slug+")"); err != nil {
+		return err
+	}
+	fmt.Printf("Testpraxis \"%s\" bereit (id %s). %s ist als Patient angelegt, Nummer %s freigegeben.\n", practice, tenantID, name, maskPhone(n))
+	printLogin(email, pw)
+	return nil
 }
 
 // Fictitious numbers reserved by the Bundesnetzagentur for films and
@@ -167,6 +269,9 @@ func seedDemo(ctx context.Context, db *pgxpool.Pool, keys *fieldcrypto.Keyring, 
 	}
 	if testPhone != "" {
 		if err := add(testName, testPhone, "de"); err != nil {
+			return err
+		}
+		if _, err := tasks.AllowNumber(ctx, db, keys, testPhone, "Demo-Testnummer"); err != nil {
 			return err
 		}
 	}

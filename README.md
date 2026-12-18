@@ -220,6 +220,22 @@ sudo docker compose -f deploy/docker-compose.nginx.yml --env-file .env run --rm 
 
 Другие команды: `admin create-tenant -slug praxis-x -name "Praxis X"` и `admin create-user -tenant praxis-x -email ... -name ... [-role staff]`.
 
+### Врачи-тестировщики
+
+Каждый врач-тестировщик получает свою тестовую практику: вход в панель, стандартные сценарии и самого себя как единственного «пациента» со своим номером. Номер сразу попадает в список разрешённых, перезапуск не нужен. Перед этим врач подписывает согласие тестировщика: [docs/tester-einwilligung.md](docs/tester-einwilligung.md).
+
+```bash
+sudo docker compose -f deploy/docker-compose.nginx.yml --env-file .env run --rm admin \
+  add-tester -slug test-dr-keller -practice "Praxis Dr. Keller" \
+  -email keller@example.de -name "Dr. Lena Keller" -phone +49170xxxxxxx
+```
+
+Команда печатает логин и пароль (один раз). Повторный запуск с тем же `-slug` выдаёт новый пароль, данные остаются. Врач входит на `https://app.arzthelfer.com`, ставит задачу себе (Aufgaben → neue Aufgabe) и через несколько секунд получает звонок, если сейчас 8–20 часов, не воскресенье и не праздник. Иначе звонок переносится на начало следующего окна.
+
+Если врач добавит в своей практике других «пациентов», им никто не позвонит: задача уйдёт сотруднику с причиной `number_not_allowed`. Так реальные пациенты защищены, даже если кто-то по ошибке введёт их номер.
+
+Список разрешённых номеров (сами номера не хранятся, только метки): `admin list-allowed`. Разрешить номер без новой практики: `admin allow-number -phone +49... -label "Hanna"`. Убрать: `admin disallow-number -phone +49...`.
+
 ## Шаг 5. Тестовый звонок
 
 В панели: Patienten → «Max Mustermann» → новая задача (Aufgaben) со сценарием «Terminerinnerung» и временем приёма. Через несколько секунд worker наберёт номер. Результат появится в Aufgaben и Anrufe, вместе с расшифровкой.
@@ -269,7 +285,7 @@ curl -s -b jar https://api.arzthelfer.com/v1/tasks/<id задачи>
 
 | Симптом | Что проверить |
 |---|---|
-| Задача сразу `failed` с причиной `number_not_allowed` | Номер пациента не указан в `ALLOWED_NUMBERS` в `.env` (после правки: `up -d` заново) |
+| Задача сразу `failed` с причиной `number_not_allowed` | Номер не разрешён: `admin allow-number -phone +49...` (сразу) или `ALLOWED_NUMBERS` в `.env` (после правки: `up -d` заново) |
 | Задача `pending`, звонка нет | Сейчас вне окна звонков (8–20 по Берлину, не воскресенье/праздник): `next_attempt_at` показывает, когда будет звонок. Логи: `logs worker scheduler` |
 | В логах worker `dial failed` с Twilio 21210 / 21212 | `TWILIO_FROM_NUMBER` не подтверждён как Verified Caller ID |
 | Ошибка Twilio 13227 / 21215 | Германия не включена в Geo permissions |

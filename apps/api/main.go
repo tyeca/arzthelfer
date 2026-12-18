@@ -117,5 +117,5 @@ func mountAPI(router chi.Router, d deps) {
 }
 
 func rules(cfg *config.Config) tasks.Rules {
-	return tasks.Rules{AllowedNumbers: cfg.AllowedNumbers, CallHourFrom: cfg.CallHourFrom, CallHourTo: cfg.CallHourTo}
+	return tasks.Rules{AllowedNumbers: cfg.AllowedNumbers, RestrictDialing: cfg.RestrictDialing, CallHourFrom: cfg.CallHourFrom, CallHourTo: cfg.CallHourTo}
 }

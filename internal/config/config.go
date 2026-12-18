@@ -35,7 +35,8 @@ type Config struct {
 	TranscriptionModel  string // patient-side transcript; "off" in env disables
 
 	// Safety / business rules
-	AllowedNumbers  []string // if non-empty, only these numbers may be called
+	AllowedNumbers  []string // test phase: numbers that may always be called
+	RestrictDialing bool     // test phase: only ALLOWED_NUMBERS and `admin allow-number` numbers
 	CallHourFrom    int      // local hour (Europe/Berlin), inclusive
 	CallHourTo      int      // local hour, exclusive
 	MaxCallDuration time.Duration
@@ -70,6 +71,7 @@ func Load(r *env.Reader) (*Config, error) {
 		RealtimeVoice:       r.String("OPENAI_REALTIME_VOICE", "marin"),
 		TranscriptionModel:  r.String("OPENAI_TRANSCRIPTION_MODEL", "gpt-transcribe"),
 		AllowedNumbers:      r.List("ALLOWED_NUMBERS"),
+		RestrictDialing:     r.Bool("RESTRICT_DIALING", false),
 		CallHourFrom:        r.Int("CALL_HOUR_FROM", 8),
 		CallHourTo:          r.Int("CALL_HOUR_TO", 20),
 		MaxCallDuration:     time.Duration(r.Int("MAX_CALL_SECONDS", 240)) * time.Second,

@@ -353,3 +353,63 @@ func deref(s *string) string {
 	}
 	return *s
 }
+
+func TestDialAllowlist(t *testing.T) {
+	w := setup(t)
+	ctx := context.Background()
+	appt := w.now.Add(30 * time.Hour)
+	w.engine.Rules.RestrictDialing = true
+
+	begin := func(phone string) (*tasks.DialPlan, tasks.Task) {
+		t.Helper()
+		p := w.patient(t, "Tester "+phone, phone, patients.ConsentGranted)
+		task, err := w.engine.Create(ctx, w.pr, tasks.CreateInput{PatientID: p.ID, ScenarioID: w.scen["reminder"], AppointmentAt: &appt}, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.queue(t, task.ID)
+		plan, err := w.engine.Begin(ctx, w.pr.TenantID, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plan, w.task(t, task.ID)
+	}
+
+	// Restricted and not on the list: no call.
+	if plan, got := begin("+491705550001"); plan != nil || deref(got.StaffReason) != "number_not_allowed" {
+		t.Fatalf("unlisted number: %v %+v", plan, got)
+	}
+
+	// Allowed by the operator (any spelling): dialled without a restart.
+	n, err := tasks.AllowNumber(ctx, w.admin, w.engine.Keys, "0170 555 0002", "Tester Dr. K.")
+	if err != nil || n != "+491705550002" {
+		t.Fatalf("allow: %q %v", n, err)
+	}
+	plan, got := begin("+491705550002")
+	if plan == nil || plan.To != "+491705550002" {
+		t.Fatalf("allowlisted number not dialled: %+v", got)
+	}
+	if _, err := tasks.AllowNumber(ctx, w.admin, w.engine.Keys, "+4312345678", ""); !errors.Is(err, tasks.ErrInvalidNumber) {
+		t.Fatalf("foreign number must be refused, got %v", err)
+	}
+	list, err := tasks.ListAllowed(ctx, w.admin)
+	if err != nil || len(list) != 1 || list[0].Label != "Tester Dr. K." {
+		t.Fatalf("list: %+v %v", list, err)
+	}
+
+	// Removed again: the next task for the same person is not dialled.
+	if ok, err := tasks.DisallowNumber(ctx, w.admin, w.engine.Keys, "+491705550002"); !ok || err != nil {
+		t.Fatalf("disallow: %v %v", ok, err)
+	}
+	if _, err := w.admin.Exec(ctx, "UPDATE call_tasks SET status = 'completed' WHERE id = $1", got.ID); err != nil {
+		t.Fatal(err)
+	}
+	again, err := w.engine.Create(ctx, w.pr, tasks.CreateInput{PatientID: got.Patient.ID, ScenarioID: w.scen["reminder"], AppointmentAt: &appt}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.queue(t, again.ID)
+	if plan, err := w.engine.Begin(ctx, w.pr.TenantID, again.ID); plan != nil || err != nil {
+		t.Fatalf("removed number dialled: %v %v", plan, err)
+	}
+}

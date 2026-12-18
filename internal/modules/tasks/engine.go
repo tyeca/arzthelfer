@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
@@ -43,9 +42,10 @@ const (
 
 // Rules are the platform-wide safety rules on top of each practice's settings.
 type Rules struct {
-	AllowedNumbers []string // if non-empty, only these numbers are ever dialled (test phase)
-	CallHourFrom   int      // global earliest local hour, e.g. 8
-	CallHourTo     int      // global latest local hour (exclusive), e.g. 20
+	AllowedNumbers  []string // numbers that may always be dialled (test phase, from .env)
+	RestrictDialing bool     // test phase: dial only AllowedNumbers and the dial_allowlist table
+	CallHourFrom    int      // global earliest local hour, e.g. 8
+	CallHourTo      int      // global latest local hour (exclusive), e.g. 20
 }
 
 // Engine runs the life cycle of call tasks and attempts. The worker uses
@@ -155,7 +155,9 @@ func (e *Engine) Begin(ctx context.Context, tenantID, taskID string) (*DialPlan,
 		if err != nil {
 			return fmt.Errorf("decrypt phone: %w", err)
 		}
-		if !patients.IsGermanE164(phone) || (len(e.Rules.AllowedNumbers) > 0 && !slices.Contains(e.Rules.AllowedNumbers, phone)) {
+		if ok, err := e.numberAllowed(ctx, tx, phone); err != nil {
+			return err
+		} else if !ok {
 			return block(scenarios.OutcomeNumberNotAllowed)
 		}
 

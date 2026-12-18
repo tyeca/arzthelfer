@@ -55,7 +55,7 @@ func run(ctx context.Context, a *app.App) error {
 	a.Health.Add("redis", func(ctx context.Context) error { return rdb.Ping(ctx).Err() })
 
 	engine := &tasks.Engine{DB: db, Keys: keys, Log: a.Log, Rules: tasks.Rules{
-		AllowedNumbers: cfg.AllowedNumbers, CallHourFrom: cfg.CallHourFrom, CallHourTo: cfg.CallHourTo,
+		AllowedNumbers: cfg.AllowedNumbers, RestrictDialing: cfg.RestrictDialing, CallHourFrom: cfg.CallHourFrom, CallHourTo: cfg.CallHourTo,
 	}}
 	exec := &tasks.Executor{Engine: engine, Dialer: calls.NewDialer(cfg, twilio.New(cfg.TwilioAccountSID, cfg.TwilioAuthToken)), Log: a.Log}
 	handlers := map[string]queue.Handler{tasks.JobCallTask: exec.Handle}
