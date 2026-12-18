@@ -38,6 +38,7 @@ type Dispatcher struct {
 	Log        *slog.Logger
 	BatchSize  int           // tasks per tick (default 100)
 	StuckAfter time.Duration // re-dispatch tasks queued longer than this (default 15m)
+	StaleAfter time.Duration // recover tasks in_progress longer than this (default 15m)
 }
 
 const claimDue = `
@@ -105,6 +106,24 @@ func (d *Dispatcher) RequeueStuck(ctx context.Context) (int64, error) {
 	return tag.RowsAffected(), nil
 }
 
+// RecoverStale hands tasks back to "pending" that have been "in_progress"
+// for longer than any call can take: the api replica running the call died
+// before the result came in. The worker then closes the open attempt (keeping
+// a result the assistant may already have saved) and continues.
+func (d *Dispatcher) RecoverStale(ctx context.Context) (int64, error) {
+	after := d.StaleAfter
+	if after <= 0 {
+		after = 15 * time.Minute
+	}
+	tag, err := d.DB.Exec(ctx, `
+		UPDATE call_tasks SET status = 'pending', next_attempt_at = now(), queued_at = NULL
+		WHERE status = 'in_progress' AND updated_at < now() - make_interval(secs => $1)`, after.Seconds())
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
 // Run ticks every interval until ctx is cancelled. A tick that filled the
 // whole batch is followed immediately by the next one.
 func (d *Dispatcher) Run(ctx context.Context, interval time.Duration) {
@@ -125,6 +144,11 @@ func (d *Dispatcher) Run(ctx context.Context, interval time.Duration) {
 				d.Log.Error("requeue stuck tasks failed", "err", err)
 			} else if m > 0 {
 				d.Log.Warn("stuck tasks returned to pending", "count", m)
+			}
+			if m, err := d.RecoverStale(ctx); err != nil && ctx.Err() == nil {
+				d.Log.Error("recover stale calls failed", "err", err)
+			} else if m > 0 {
+				d.Log.Warn("stale calls returned to pending", "count", m)
 			}
 		}
 		if err == nil && n == d.batch() {

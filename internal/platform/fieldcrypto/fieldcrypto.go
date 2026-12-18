@@ -142,3 +142,28 @@ func (k *Keyring) BlindIndex(tenantID, purpose, value string) []byte {
 	}
 	return m.Sum(nil)
 }
+
+// SealString encrypts a text value of a tenant-owned column. The AAD binds
+// it to the tenant and the column ("patients.full_name"), so a value copied
+// into another practice's row or another column does not decrypt.
+// An empty string is stored as NULL (nil).
+func (k *Keyring) SealString(tenantID, column, value string) ([]byte, error) {
+	if value == "" {
+		return nil, nil
+	}
+	return k.Encrypt([]byte(value), aad(tenantID, column))
+}
+
+// OpenString decrypts a value written by SealString. NULL (nil) gives "".
+func (k *Keyring) OpenString(tenantID, column string, ciphertext []byte) (string, error) {
+	if len(ciphertext) == 0 {
+		return "", nil
+	}
+	pt, err := k.Decrypt(ciphertext, aad(tenantID, column))
+	if err != nil {
+		return "", err
+	}
+	return string(pt), nil
+}
+
+func aad(tenantID, column string) []byte { return []byte(tenantID + "/" + column) }

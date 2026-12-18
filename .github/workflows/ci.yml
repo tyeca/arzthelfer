@@ -157,7 +157,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [api, worker, scheduler, migrate, booking, web, site]
+        app: [api, worker, scheduler, migrate, admin, booking, web, site]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -172,6 +172,7 @@ jobs:
             APP=${{ matrix.app }}
             VERSION=${{ github.sha }}
             COMMIT=${{ github.sha }}
+            SECURITY_UPDATES_ID=${{ github.run_id }}-${{ github.run_attempt }}
           tags: arzthelfer-${{ matrix.app }}:ci
           load: true
           push: false

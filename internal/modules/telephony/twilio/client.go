@@ -83,13 +83,34 @@ func (c *Client) CreateCall(ctx context.Context, p CreateCallParams) (*Call, err
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("twilio create call: HTTP %d: %s", resp.StatusCode, body)
+		e := &APIError{Status: resp.StatusCode}
+		_ = json.Unmarshal(body, e)
+		return nil, e
 	}
 	var call Call
 	if err := json.Unmarshal(body, &call); err != nil {
 		return nil, fmt.Errorf("twilio create call: decode: %w", err)
 	}
 	return &call, nil
+}
+
+// APIError is an error response of the Twilio REST API.
+// https://www.twilio.com/docs/api/errors
+type APIError struct {
+	Status  int    `json:"status"`
+	Code    int    `json:"code"`
+	Message string `json:"message"` // may contain the phone number: do not store or log it in production
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("twilio create call: HTTP %d, error %d", e.Status, e.Code)
+}
+
+// Permanent reports whether retrying the same request cannot succeed
+// (e.g. invalid or unreachable number), as opposed to rate limits, outages
+// or our own credentials/configuration.
+func (e *APIError) Permanent() bool {
+	return e.Status == 400 || e.Status == 404 || e.Status == 422
 }
 
 // ValidSignature checks the X-Twilio-Signature header of a form-encoded webhook.

@@ -23,6 +23,7 @@ func run(ctx context.Context, a *app.App) error {
 	interval := a.Env.Duration("SCHEDULER_INTERVAL", 5*time.Second)
 	batch := a.Env.Int("SCHEDULER_BATCH_SIZE", 100)
 	stuck := a.Env.Duration("SCHEDULER_STUCK_AFTER", 15*time.Minute)
+	stale := a.Env.Duration("SCHEDULER_STALE_CALL_AFTER", 15*time.Minute)
 	httpCfg := httpserver.LoadConfig(a.Env, ":8080")
 	if err := a.Env.Err(); err != nil {
 		return err
@@ -43,7 +44,7 @@ func run(ctx context.Context, a *app.App) error {
 	a.Health.Add("schema", database.SchemaCheck(db))
 	a.Health.Add("redis", func(ctx context.Context) error { return rdb.Ping(ctx).Err() })
 
-	d := &tasks.Dispatcher{DB: db, Queue: queue.New(rdb, "calls"), Log: a.Log, BatchSize: batch, StuckAfter: stuck}
+	d := &tasks.Dispatcher{DB: db, Queue: queue.New(rdb, "calls"), Log: a.Log, BatchSize: batch, StuckAfter: stuck, StaleAfter: stale}
 	done := make(chan struct{})
 	go func() {
 		d.Run(ctx, interval)

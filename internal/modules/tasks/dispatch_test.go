@@ -84,4 +84,26 @@ func TestDispatcherClaimsDueTasksOnce(t *testing.T) {
 	if m, err := d.RequeueStuck(ctx); err != nil || m != 1 {
 		t.Fatalf("RequeueStuck = %d, %v; want 1", m, err)
 	}
+
+	// A call stuck "in_progress" (its api replica died) goes back to pending,
+	// with the scheduler's restricted role.
+	if _, err := admin.Exec(ctx, "UPDATE call_tasks SET status = 'in_progress', updated_at = now() - interval '1 hour' WHERE id = $1", future); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, "ALTER TABLE call_tasks DISABLE TRIGGER call_tasks_updated_at"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, "UPDATE call_tasks SET updated_at = now() - interval '1 hour' WHERE id = $1", future); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, "ALTER TABLE call_tasks ENABLE TRIGGER call_tasks_updated_at"); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := d.RecoverStale(ctx); err != nil || m != 1 {
+		t.Fatalf("RecoverStale = %d, %v; want 1", m, err)
+	}
+	must(&status, "SELECT status FROM call_tasks WHERE id = $1", future)
+	if status != "pending" {
+		t.Errorf("stale task status %q, want pending", status)
+	}
 }

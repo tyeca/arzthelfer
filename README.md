@@ -5,31 +5,31 @@ Der intelligente Telefonassistent für Arztpraxen.
 Сейчас в репозитории:
 
 - **этап 1, фундамент платформы:** структура сервисов (api, worker, scheduler, migrate, web), PostgreSQL со схемой для многих практик и изоляцией данных (Row-Level Security), шифрование данных пациентов, очередь на Redis, логи, метрики, трейсинг, проверки здоровья, плавная остановка, Docker-образы без root, CI с проверками безопасности. Подробно: [docs/architecture.md](docs/architecture.md).
-- **этап 2, первый AI-звонок (работает):** сервис звонит на немецкий номер, AI-ассистент по-немецки напоминает о приёме, понимает ответ и сохраняет структурированный результат (подтвердил / не придёт / перенос / перезвонить / нужен сотрудник). Пока звонок хранится в памяти и в файле, перевод на PostgreSQL будет на этапе 3.
+- **этап 2, первый AI-звонок (работает):** сервис звонит на немецкий номер, AI-ассистент по-немецки напоминает о приёме, понимает ответ и сохраняет структурированный результат.
+- **этап 3, бизнес-логика:** пациенты с историей согласий, сценарии (напоминание, подтверждение, отмена, просьба перезвонить, сообщение), задачи звонков с повторными попытками и передачей сотруднику, вход сотрудников практики, API `/v1` для панели. Всё в PostgreSQL, звонки набирает worker. Подробно: [docs/business-logic.md](docs/business-logic.md).
 
 > Архитектура продакшена, безопасность, право и стоимость: [docs/production-architecture.md](docs/production-architecture.md).
 
 ## Как это работает
 
 ```
-curl POST /v1/calls
-        │
-        ▼
-  api (Go) ──── Twilio Calls API ────► телефон пациента (+49…)
-        ▲                                   │ взяли трубку
-        │                                   ▼
-        │                Twilio <Dial><Sip> ──► sip:proj_…@sip.api.openai.com (TLS)
-        │                                   │
-        │◄── webhook realtime.call.incoming ┘
-        │
-        ├── POST /v1/realtime/calls/{id}/accept  (модель, голос, инструкции на немецком, инструмент save_call_outcome)
-        ├── WebSocket wss://api.openai.com/v1/realtime?call_id=…  (sideband: AI начинает разговор, мы получаем текст и результат)
-        └── результат ─► лог + /data/calls.jsonl
+панель (app.arzthelfer.com) ── POST /v1/tasks ──► api ──► PostgreSQL (задача pending)
+                                                            │
+scheduler: каждые 5 с «кому пора звонить?» ─► Redis-очередь ┘
+                                                │
+worker: проверяет согласие, номер, окно звонков ┴─ Twilio Calls API ──► телефон пациента (+49…)
+                                                                          │ взяли трубку
+                                     Twilio <Dial><Sip> ──► sip:proj_…@sip.api.openai.com (TLS)
+                                                                          │
+api ◄── webhook realtime.call.incoming (hooks.arzthelfer.com/openai) ─────┘
+ ├── accept (модель, голос, инструкции сценария на немецком, инструмент save_call_outcome)
+ ├── WebSocket sideband: AI начинает разговор, мы получаем текст и результат
+ └── результат и расшифровка (зашифрованы) ─► PostgreSQL ─► повтор / готово / сотруднику
 ```
 
 - Звук идёт напрямую между Twilio и OpenAI. Наш сервер только управляет звонком и получает события.
-- Звонить можно **только на немецкие номера (+49)** и только на номера из `ALLOWED_NUMBERS`. Это проверяется в коде.
-- Звонки разрешены только с 8:00 до 20:00 по Берлину (настраивается).
+- Звонить можно **только на немецкие номера (+49)**, только пациентам с согласием на звонки и, пока идут тесты, только на номера из `ALLOWED_NUMBERS`. Это проверяется в коде перед каждым набором.
+- Звонки только в окно практики (по умолчанию 8:00–20:00 по Берлину), не по воскресеньям и не в общегерманские праздники. Задача вне окна сама переносится на ближайшее разрешённое время.
 - Детали приёма AI называет только после того, как собеседник подтвердил, что он и есть пациент. На автоответчик AI ничего не наговаривает.
 - AI сразу представляется виртуальным ассистентом (требование EU AI Act о прозрачности).
 - AI не меняет и не отменяет записи, а только фиксирует пожелание.
@@ -91,8 +91,7 @@ cd arzthelfer
 
 # Настройки
 sudo cp .env.example .env
-openssl rand -hex 32            # результат вставьте в ADMIN_TOKEN
-sudo nano .env                  # заполните все значения
+sudo nano .env                  # заполните значения Twilio и OpenAI
 sudo chmod 600 .env
 ```
 
@@ -145,14 +144,14 @@ sudo nginx -t && sudo systemctl reload nginx
 curl https://call.tyeca.dev/healthz      # должно вернуть: ok
 ```
 
-Наружу открыты только `/healthz`, `/api/…` и `/webhooks/…`, всё остальное отдаёт 404. WebSocket через nginx не нужен: соединение с OpenAI сервис открывает сам, исходящее.
+Наружу открыты только `/healthz`, `/api/…` (с этапа 3 отдаёт 404) и `/webhooks/…`, всё остальное отдаёт 404. WebSocket через nginx не нужен: соединение с OpenAI сервис открывает сам, исходящее.
 
 Логи: `sudo docker compose -f deploy/docker-compose.nginx.yml logs -f api`.
 Обновление: `git pull && sudo docker compose -f deploy/docker-compose.nginx.yml --env-file .env up -d --build`.
 
 ### Адреса arzthelfer.com через HestiaCP
 
-Основные адреса продукта. Домены заводятся в панели HestiaCP (Web → Add Web Domain, SSL + Let's Encrypt), а скрипт переключает их nginx-шаблон на наши контейнеры. Корневой `arzthelfer.com` (будущий сайт) и остальные сайты не трогаются. Прототип на `call.tyeca.dev` продолжает работать: тот же контейнер отвечает и на старые пути `/api/…` и `/webhooks/…`.
+Основные адреса продукта. Домены заводятся в панели HestiaCP (Web → Add Web Domain, SSL + Let's Encrypt), а скрипт переключает их nginx-шаблон на наши контейнеры. Корневой `arzthelfer.com` (будущий сайт) и остальные сайты не трогаются. Прототип на `call.tyeca.dev` продолжает работать: тот же контейнер отвечает на старые пути `/webhooks/…`, а прототипный `/api/calls` с этапа 3 убран (звонки только через задачи).
 
 | Адрес | Куда | Что открыто наружу |
 |---|---|---|
@@ -232,69 +231,74 @@ curl https://calls.ваш-домен.de/healthz      # должно вернут
 
 > Ниже команды даны для варианта А (`deploy/docker-compose.nginx.yml`). Для варианта Б подставьте `deploy/docker-compose.yml`.
 
-## Шаг 4. Тестовый звонок
+## Шаг 4. База данных и демо-практика
 
-На VPS (или с любого компьютера):
-
-```bash
-export TOKEN=ваш_ADMIN_TOKEN
-
-curl -s -X POST https://api.arzthelfer.com/v1/calls \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "to": "+49170xxxxxxx",
-    "patient_name": "Max Mustermann",
-    "practice_name": "Arztpraxis Müller",
-    "appointment_at": "2026-12-16T10:30:00+01:00"
-  }'
-```
-
-В ответе будет `id` звонка. Телефон зазвонит, после ответа AI скажет примерно:
-
-> Guten Tag, hier ist der virtuelle Telefonassistent der Arztpraxis Müller. Spreche ich mit Max Mustermann?
-
-Попробуйте разные ответы: «Ja, ich komme», «Nein, da kann ich nicht», «Können Sie mich später zurückrufen?», «Ich habe eine Frage zu meinem Befund», «Falsche Nummer».
-
-Результат:
+Пароли базы, Redis и ключи шифрования генерируются на сервере и дописываются в `.env` (один раз):
 
 ```bash
-curl -s https://api.arzthelfer.com/v1/calls/<id> -H "Authorization: Bearer $TOKEN"
+cd /opt/arzthelfer
+sudo bash -c 'f=.env; add(){ grep -q "^$1=." $f || { sed -i "/^$1=/d" $f; echo "$1=$2" >> $f; }; }
+add POSTGRES_PASSWORD $(openssl rand -hex 24)
+add APP_DB_PASSWORD $(openssl rand -hex 24)
+add SCHEDULER_DB_PASSWORD $(openssl rand -hex 24)
+add REDIS_PASSWORD $(openssl rand -hex 24)
+add FIELD_ENCRYPTION_KEYS k1:$(openssl rand -base64 32)
+add BLIND_INDEX_KEY $(openssl rand -base64 32)'
+sudo docker compose -f deploy/docker-compose.nginx.yml --env-file .env up -d --build
 ```
 
-```json
-{
-  "status": "done",
-  "result": {
-    "outcome": "callback_requested",
-    "patient_verified": true,
-    "callback_wish": "morgen nach 16 Uhr",
-    "summary": "Patient kann den Termin nicht wahrnehmen und bittet um Rückruf morgen nach 16 Uhr."
-  },
-  "transcript": [ … ]
-}
-```
+> Сохраните копию `.env` в надёжном месте (например, в менеджере паролей). Без `FIELD_ENCRYPTION_KEYS` зашифрованные имена, телефоны и расшифровки прочитать невозможно.
 
-Все завершённые звонки также дописываются построчно в `/data/calls.jsonl` внутри контейнера:
+Демо-практика «Hausarztpraxis Dr. Sommer» с вымышленными пациентами, историей звонков и вашим номером для настоящего тестового звонка:
 
 ```bash
-sudo docker compose -f deploy/docker-compose.nginx.yml cp api:/data/calls.jsonl ./calls.jsonl
+sudo docker compose -f deploy/docker-compose.nginx.yml --env-file .env run --rm admin \
+  seed-demo -email ваш@email.de -test-phone +49170xxxxxxx -test-name "Max Mustermann"
 ```
 
-Внимание: статус в `/api/calls/<id>` хранится в памяти и пропадает после перезапуска контейнера. Файл `calls.jsonl` сохраняется в volume.
+Команда напечатает логин и пароль для панели `https://app.arzthelfer.com`. Номера демо-пациентов взяты из диапазона, который Bundesnetzagentur зарезервировала для фильмов (030 23125 xxx): туда никто не дозвонится, а `ALLOWED_NUMBERS` всё равно пропускает только ваш номер.
 
-### Сценарий «сообщение» (демо-звонок)
+Другие команды: `admin create-tenant -slug praxis-x -name "Praxis X"` и `admin create-user -tenant praxis-x -email ... -name ... [-role staff]`.
 
-Вместо напоминания AI может передать короткое личное сообщение. Он представляется виртуальным ассистентом Arzthelfer AI и уточняет имя собеседника. После подтверждения сервер сам запускает ответ, в котором AI произносит `message` почти дословно. `message_delivered` засчитывается, только если этот ответ прозвучал до конца. Поля `practice_name` и `appointment_at` для этого сценария не нужны.
+### Врачи-тестировщики
+
+Каждый врач-тестировщик получает свою тестовую практику: вход в панель, стандартные сценарии и самого себя как единственного «пациента» со своим номером. Номер сразу попадает в список разрешённых, перезапуск не нужен. Перед этим врач подписывает согласие тестировщика: [docs/tester-einwilligung.md](docs/tester-einwilligung.md).
 
 ```bash
-curl -s -X POST https://api.arzthelfer.com/v1/calls \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"to":"+49170xxxxxxx","scenario":"message","patient_name":"Hanna Bergen",
-       "message":"Ihre Idee beginnt Wirklichkeit zu werden: Dies ist der erste echte Anruf Ihres KI-Telefonassistenten."}'
+sudo docker compose -f deploy/docker-compose.nginx.yml --env-file .env run --rm admin \
+  add-tester -slug test-dr-keller -practice "Praxis Dr. Keller" \
+  -email keller@example.de -name "Dr. Lena Keller" -phone +49170xxxxxxx
 ```
 
-Результат будет `message_delivered`, `wrong_person` или `voicemail`.
+Команда печатает логин и пароль (один раз). Повторный запуск с тем же `-slug` выдаёт новый пароль, данные остаются. Врач входит на `https://app.arzthelfer.com`, ставит задачу себе (Aufgaben → neue Aufgabe) и через несколько секунд получает звонок, если сейчас 8–20 часов, не воскресенье и не праздник. Иначе звонок переносится на начало следующего окна.
+
+Если врач добавит в своей практике других «пациентов», им никто не позвонит: задача уйдёт сотруднику с причиной `number_not_allowed`. Так реальные пациенты защищены, даже если кто-то по ошибке введёт их номер.
+
+Список разрешённых номеров (сами номера не хранятся, только метки): `admin list-allowed`. Разрешить номер без новой практики: `admin allow-number -phone +49... -label "Hanna"`. Убрать: `admin disallow-number -phone +49...`.
+
+## Шаг 5. Тестовый звонок
+
+В панели: Patienten → «Max Mustermann» → новая задача (Aufgaben) со сценарием «Terminerinnerung» и временем приёма. Через несколько секунд worker наберёт номер. Результат появится в Aufgaben и Anrufe, вместе с расшифровкой.
+
+То же через API (cookie сохраняется в файл `jar`):
+
+```bash
+H='-H X-Requested-With:arzthelfer -H Content-Type:application/json'
+curl -s -c jar $H -X POST https://api.arzthelfer.com/v1/auth/login -d '{"email":"ваш@email.de","password":"пароль из seed-demo"}'
+curl -s -b jar "https://api.arzthelfer.com/v1/patients?query=Max"     # id пациента
+curl -s -b jar https://api.arzthelfer.com/v1/scenarios               # id сценария reminder
+curl -s -b jar $H -X POST https://api.arzthelfer.com/v1/tasks \
+  -d '{"patient_id":"<id пациента>","scenario_id":"<id сценария>","appointment_at":"2026-12-18T10:30:00+01:00"}'
+curl -s -b jar https://api.arzthelfer.com/v1/tasks/<id задачи>
+```
+
+После ответа AI скажет примерно:
+
+> Guten Tag, hier ist der virtuelle Telefonassistent der Hausarztpraxis Dr. Sommer. Ich bin ein KI-Assistent. Spreche ich mit Max Mustermann?
+
+Попробуйте разные ответы: «Ja, ich komme», «Nein, da kann ich nicht», «Können Sie mich später zurückrufen?», «Ich habe eine Frage zu meinem Befund», «Falsche Nummer», «Ich verstehe kein Deutsch», «Bitte rufen Sie mich nicht mehr an». Не взяли трубку: через 30 минут будет повтор, после 3 попыток задача уйдёт сотруднику.
+
+Сценарий «сообщение» (`message`): AI уточняет имя собеседника и только после подтверждения произносит текст из поля `message` задачи почти дословно.
 
 ### Возможные результаты (`outcome`)
 
@@ -307,18 +311,23 @@ curl -s -X POST https://api.arzthelfer.com/v1/calls \
 | `needs_staff` | Вопрос для сотрудника (медицинский, рецепт, жалоба, экстренный случай) |
 | `wrong_person` | Ответил не пациент, детали не раскрывались |
 | `voicemail` | Автоответчик, сообщение не оставлено |
+| `language_barrier` | Собеседник не понимает по-немецки: AI сказал одну фразу на его языке, что практика перезвонит, детали не раскрывал |
+| `do_not_call` | Просит больше не звонить: согласие отозвано автоматически, другие задачи отменены |
 | `other` | Другое, см. `summary` |
 | `message_delivered` | Сценарий «сообщение»: сообщение передано |
-| `no_answer` / `busy` / `failed` | Не дозвонились (ставит система) |
-| `no_result` | Разговор оборвался до результата (ставит система) |
+| `no_answer` / `busy` / `failed` | Не дозвонились (ставит система, будет повтор) |
+| `no_result` | Разговор оборвался до результата (ставит система, будет повтор) |
+| `no_consent` / `number_not_allowed` | Звонок не сделан: нет согласия или номер не в `ALLOWED_NUMBERS` |
+
+Что происходит с задачей после каждого результата, описано в [docs/business-logic.md](docs/business-logic.md).
 
 ## Если что-то не работает
 
 | Симптом | Что проверить |
 |---|---|
-| `422 only German numbers` / `not in ALLOWED_NUMBERS` | Номер в формате `+49…` и есть в `ALLOWED_NUMBERS` |
-| `422 outside allowed calling hours` | Время по Берлину вне `CALL_HOUR_FROM`–`CALL_HOUR_TO` |
-| `502` с ошибкой Twilio 21210 / 21212 | `TWILIO_FROM_NUMBER` не подтверждён как Verified Caller ID |
+| Задача сразу `failed` с причиной `number_not_allowed` | Номер не разрешён: `admin allow-number -phone +49...` (сразу) или `ALLOWED_NUMBERS` в `.env` (после правки: `up -d` заново) |
+| Задача `pending`, звонка нет | Сейчас вне окна звонков (8–20 по Берлину, не воскресенье/праздник): `next_attempt_at` показывает, когда будет звонок. Логи: `logs worker scheduler` |
+| В логах worker `dial failed` с Twilio 21210 / 21212 | `TWILIO_FROM_NUMBER` не подтверждён как Verified Caller ID |
 | Ошибка Twilio 13227 / 21215 | Германия не включена в Geo permissions |
 | Слышно «… is not available on trial accounts» | Аккаунт Twilio ещё в триале, нужен Upgrade |
 | Телефон звонит, после ответа тишина и сброс | В логах нет `call accepted`: проверьте вебхук OpenAI (URL, событие `realtime.call.incoming`, секрет) и что API-ключ из того же проекта. Также смотрите Twilio Console → Monitor → Call logs → SIP-ветку. Можно попробовать `TWILIO_SIP_EDGE=` (пусто) |
@@ -327,17 +336,18 @@ curl -s -X POST https://api.arzthelfer.com/v1/calls \
 | После ответа гудки, в логах `accept: HTTP 503` | Проверьте, что `TWILIO_SIP_SECURE=false` (SRTP — вероятная причина 503: в инструкциях Twilio для OpenAI используется только TLS). `OPENAI_SIP_HOST=sip-eu…` без EU data residency у проекта (вероятная причина): поставьте `sip.api.openai.com`. Если 503 остаётся, проверьте баланс OpenAI и пришлите `x-request-id` из лога |
 | В логах `bad signature` | `PUBLIC_BASE_URL` должен в точности совпадать с адресом, который знают Twilio и OpenAI (https, без слеша в конце); `OPENAI_WEBHOOK_SECRET` от того же вебхука |
 
-Логи: `sudo docker compose -f deploy/docker-compose.nginx.yml logs -f api`. Там видно результат (`outcome saved`) и статусы Twilio. Реплики AI и собеседника (`assistant said`, `patient said`) пишутся в лог, только если в `.env` стоит `LOG_CALL_CONTENT=true`: это удобно на тестах, но в продакшене расшифровки с медицинскими данными не должны попадать в логи. Полная расшифровка всегда есть в `GET /api/calls/<id>`.
+Логи: `sudo docker compose -f deploy/docker-compose.nginx.yml logs -f api worker scheduler`. Там видно набор номера (`call placed`), результат (`outcome saved`, `call attempt finished`) и статусы Twilio. Реплики AI и собеседника (`assistant said`, `patient said`) пишутся в лог, только если в `.env` стоит `LOG_CALL_CONTENT=true`: это удобно на тестах, но в продакшене расшифровки с медицинскими данными не должны попадать в логи. Полная расшифровка хранится зашифрованной в базе и видна в панели (`GET /v1/calls/<id>`).
 Реплики собеседника тоже попадают в лог (`patient said`) и в `transcript`: по умолчанию их расшифровывает `gpt-transcribe`. Выключить можно через `OPENAI_TRANSCRIPTION_MODEL=off`.
 
 ## Структура репозитория
 
 ```
 apps/
-  api/        HTTP-сервис: API звонков + вебхуки Twilio и OpenAI (работает)
-  worker/     выполняет задания из очереди (звонки по задачам: этап 3)
-  scheduler/  находит задачи, которым пора звонить, и ставит их в очередь
+  api/        HTTP-сервис: API /v1 для панели + вебхуки Twilio и OpenAI, ведёт живые разговоры
+  worker/     берёт задачи из очереди, проверяет правила и набирает номер
+  scheduler/  находит задачи, которым пора звонить, ставит их в очередь, возвращает зависшие
   migrate/    применяет миграции базы данных (запускается один раз на релиз)
+  admin/      создание практик, пользователей и тестировщиков, разрешённые номера, демо-данные
   web/        веб-панель практики (React + TypeScript + Vite): вход, Dashboard, Aufgaben, Anrufe, Patienten, Szenarien
   site/       публичный сайт arzthelfer.com (DE/EN, тарифы с калькулятором, страница записи), статика без зависимостей
   booking/    запись на ознакомительный звонок с сайта (свободные слоты, брони, письма с .ics)
@@ -346,19 +356,23 @@ internal/
     app/ env/ logging/ telemetry/ health/ httpserver/
     database/   пул PostgreSQL, транзакции с изоляцией практик, миграции (migrations/*.sql)
     fieldcrypto/ шифрование полей (AES-256-GCM) и слепой индекс для поиска
+    httpjson/   формат JSON-ответов и ошибок API, пагинация
     queue/      надёжная очередь на Redis Streams
     redisclient/
   config/     настройки звонков (Twilio, OpenAI, правила)
   modules/
-    calls/            сценарии, жизненный цикл звонка, результаты
-    tasks/            задачи на звонок: диспетчер (scheduler) и исполнитель (worker)
+    auth/             вход сотрудников, сессии, CSRF, роли, журнал аудита
+    tenants/          практика, /v1/me, создание практик и пользователей
+    patients/         пациенты (имя и телефон зашифрованы), согласия и их история
+    scenarios/        сценарии звонков, исходы, настройки повторов
+    tasks/            задачи и попытки звонков: правила, окно звонков, повторы, API, dashboard
+    calls/            живой разговор: тексты сценариев для AI, вебхуки, sideband
     telephony/twilio/ voiceai/openai/
-    tenants/ patients/ scenarios/   зарезервировано (этапы 3–5)
 deploy/
-  Dockerfile                 Go-сервисы (APP=api|worker|scheduler|migrate), distroless, без root
+  Dockerfile                 Go-сервисы (APP=api|worker|scheduler|migrate|admin|booking), distroless, без root
   Dockerfile.web             веб-панель на nginx без root
   Dockerfile.site            публичный сайт на nginx без root
-  docker-compose.nginx.yml   VPS вариант А: только api на 127.0.0.1:8090 (ваш сервер)
+  docker-compose.nginx.yml   VPS вариант А (ваш сервер): PostgreSQL, Redis, api, worker, scheduler, web, site, booking
   docker-compose.yml         VPS вариант Б: Traefik (HTTPS) + api
   docker-compose.dev.yml     всё для локальной разработки: PostgreSQL, Redis, миграции, worker, scheduler, web
   nginx/                     конфиги nginx
@@ -384,6 +398,6 @@ make web                # проверки и сборка веб-панели
 - Только свои номера и добровольцы с явного согласия, без реальных данных пациентов.
 - Перед работой с настоящими практиками понадобятся: договоры AVV (DSGVO ст. 28) с Twilio и OpenAI, решение по EU data residency, правовая оценка §203 StGB и согласия пациентов на звонки (§7 UWG), а также уведомление о записи и обработке разговоров.
 
-## Что дальше (этап 3)
+## Что дальше
 
-Звонки и результаты в PostgreSQL вместо памяти и файла, API задач и пациентов, звонки из очереди через worker, повторные попытки по правилам практики, настраиваемые сценарии. Затем веб-панель (этап 4) и SaaS-функции: вход, роли, тарифы (этап 5).
+Веб-панель на настоящем API (этап 4), затем SaaS-функции: тарифы, учёт минут, оплата, приглашение сотрудников (этап 5). Перед реальными пациентами: EU-провайдеры (OpenAI EU residency или Azure, телефония в ЕС), хостинг с C5, бэкапы базы с шифрованием.

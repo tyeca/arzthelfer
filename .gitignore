@@ -1,4 +1,9 @@
 .env
 *.jsonl
 /bin/
+/api
+/worker
+/scheduler
+/migrate
+/admin
 apps/site/dist/
