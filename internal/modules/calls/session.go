@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/tyeca/arzthelfer/internal/modules/scenarios"
 	"github.com/tyeca/arzthelfer/internal/modules/tasks"
@@ -19,8 +21,9 @@ const goodbyeGrace = 5 * time.Second
 // session is the state of one live conversation.
 type session struct {
 	identityConfirmed bool
-	messageSpoken     bool // message scenario: the message response completed
-	deliveryPending   bool // we asked the model to say the message
+	identityRefusedAt time.Time // last time the server refused a confirmation
+	messageSpoken     bool      // message scenario: the message response completed
+	deliveryPending   bool      // we asked the model to say the message
 	outcomeSaved      bool
 	transcript        []tasks.TranscriptLine
 }
@@ -106,18 +109,81 @@ func (s *Service) runSideband(cc tasks.CallContext, callID string) {
 	}
 }
 
+// negativeWords: answers that must never count as "yes, that's me".
+var negativeWords = map[string]bool{
+	"nein": true, "nee": true, "nö": true, "nicht": true, "falsch": true,
+	"no": true, "nope": true, "not": true, "wrong": true,
+	"нет": true, "не": true, "неа": true, "ошиблись": true,
+	"hayır": true, "hayir": true, "değil": true, "degil": true, "yok": true, "yanlış": true,
+}
+
+func isNegative(text string) bool {
+	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) }) {
+		if negativeWords[w] {
+			return true
+		}
+	}
+	return false
+}
+
+// identityDoubt returns why a confirmation must not be accepted, or "".
+// It looks at the model's quote and at the callee's lines transcribed in the
+// last 20 seconds (and after the previous refusal).
+func (st *session) identityDoubt(heard string, now time.Time) string {
+	if strings.TrimSpace(heard) == "" {
+		return "no confirming words"
+	}
+	if isNegative(heard) {
+		return "confirming words are negative"
+	}
+	for i := len(st.transcript) - 1; i >= 0; i-- {
+		l := st.transcript[i]
+		if l.At.Before(now.Add(-20*time.Second)) || !l.At.After(st.identityRefusedAt) {
+			break
+		}
+		if l.Role == "patient" {
+			if isNegative(l.Text) {
+				return "callee said no"
+			}
+			break // only the latest answer counts
+		}
+	}
+	return ""
+}
+
 func (s *Service) handleTool(ctx context.Context, sb *openai.Sideband, cc tasks.CallContext, st *session, ev *openai.ServerEvent, log *slog.Logger) {
 	switch ev.Name {
 	case identityToolName:
-		// The person confirmed their identity: make the assistant say the
-		// message now, verbatim, in a response we control.
+		if st.identityConfirmed {
+			sendToolOutput(ctx, sb, ev.CallID, map[string]any{"ok": true})
+			_ = sb.Send(ctx, map[string]any{"type": "response.create"})
+			return
+		}
+		// Second opinion before any detail is said: what the model quotes
+		// as the confirmation and what the transcription heard last must not
+		// be a "no". A false alarm only costs one more question.
+		var args struct {
+			Heard string `json:"heard"`
+		}
+		_ = json.Unmarshal([]byte(ev.Arguments), &args)
+		if why := st.identityDoubt(args.Heard, time.Now()); why != "" {
+			st.identityRefusedAt = time.Now()
+			log.Warn("identity confirmation refused", "reason", why)
+			sendToolOutput(ctx, sb, ev.CallID, map[string]any{"ok": false, "error": "Bestätigung abgelehnt: die Antwort klang nach Nein oder war unklar. Nenne KEINE Details. Frag noch einmal deutlich mit vollem Namen, ob du mit der Person sprichst. Bleibt es unklar: wrong_person melden und verabschieden."})
+			_ = sb.Send(ctx, map[string]any{"type": "response.create"})
+			return
+		}
+		// Confirmed: now, and only now, the assistant gets the concern of
+		// the call, in a response we control.
 		st.identityConfirmed = true
 		sendToolOutput(ctx, sb, ev.CallID, map[string]any{"ok": true})
-		if cc.Scenario.Kind == scenarios.KindMessage && !st.messageSpoken {
-			st.deliveryPending = true
-			_ = sb.Send(ctx, deliverMessageResponse(cc.Message))
+		if cc.Scenario.Kind == scenarios.KindMessage {
+			if !st.messageSpoken {
+				st.deliveryPending = true
+				_ = sb.Send(ctx, deliverMessageResponse(cc.Message))
+			}
 		} else {
-			_ = sb.Send(ctx, map[string]any{"type": "response.create"})
+			_ = sb.Send(ctx, deliverRequestResponse(RequestText(cc)))
 		}
 
 	case outcomeToolName:

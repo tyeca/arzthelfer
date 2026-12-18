@@ -31,19 +31,28 @@ func TestInstructionsAllKinds(t *testing.T) {
 		"der Hausarztpraxis Dr. Sommer", "Ich bin ein KI-Assistent", "Spreche ich mit Max Mustermann?",
 		"KEINE Details", "voicemail", "language_barrier", "do_not_call", "112", outcomeToolName, "Heute ist Mittwoch, 16. Dezember.",
 	}
-	specific := map[string]string{
+	// The concern (with the appointment) is handed out only after the
+	// identity check, never in the instructions.
+	request := map[string]string{
 		scenarios.KindReminder:     "Termin am Donnerstag, 17. Dezember um 10:30 Uhr erinnern",
 		scenarios.KindConfirmation: "um den Termin zu bestätigen",
 		scenarios.KindCancellation: "absagen",
 		scenarios.KindCallback:     "zurückrufen",
-		scenarios.KindMessage:      identityToolName,
+		scenarios.KindMessage:      "Ihre Unterlagen liegen bereit.",
 	}
 	for _, kind := range scenarios.Kinds {
-		s := Instructions(ctxFor(kind, "de"), now)
-		for _, want := range append(must, specific[kind]) {
+		c := ctxFor(kind, "de")
+		s := Instructions(c, now)
+		for _, want := range append(must, identityToolName) {
 			if !strings.Contains(s, want) {
 				t.Errorf("%s: instructions miss %q", kind, want)
 			}
+		}
+		if strings.Contains(s, "17. Dezember") {
+			t.Errorf("%s: the appointment must not be in the instructions", kind)
+		}
+		if r := RequestText(c); !strings.Contains(r, request[kind]) {
+			t.Errorf("%s: request %q misses %q", kind, r, request[kind])
 		}
 	}
 	if s := Instructions(ctxFor(scenarios.KindMessage, "de"), now); strings.Contains(s, "Unterlagen") {
@@ -80,8 +89,10 @@ func TestToolsOutcomesPerKind(t *testing.T) {
 			t.Errorf("%s: system outcome offered to the model", kind)
 		}
 	}
-	if n := len(Tools(scenarios.KindMessage)); n != 2 {
-		t.Fatalf("message tools = %d", n)
+	for _, k := range scenarios.Kinds {
+		if n := len(Tools(k)); n != 2 {
+			t.Fatalf("%s: tools = %d (outcome + identity check)", k, n)
+		}
 	}
 	if !validOutcome(scenarios.KindReminder, "confirmed") || validOutcome(scenarios.KindMessage, "confirmed") {
 		t.Fatal("validOutcome")
@@ -120,7 +131,6 @@ func TestCustomScriptAndLanguages(t *testing.T) {
 	s := Instructions(c, now)
 	for _, want := range []string{
 		"Hallo, hier spricht die KI-Assistenz der Hausarztpraxis Dr. Sommer. Ist dort Max Mustermann?",
-		"Morgen, Donnerstag, 17. Dezember um 10:30 Uhr, ist Ihr Termin. Passt das?",
 		"Schönen Tag noch!",
 		"Beginne das Gespräch auf Russisch.",
 		"Deutsch, Englisch, Russisch und Türkisch",
@@ -133,9 +143,41 @@ func TestCustomScriptAndLanguages(t *testing.T) {
 	if strings.Contains(s, "{") {
 		t.Error("unfilled placeholder in instructions")
 	}
+	if r := RequestText(c); r != "Morgen, Donnerstag, 17. Dezember um 10:30 Uhr, ist Ihr Termin. Passt das?" {
+		t.Errorf("request: %q", r)
+	}
 	// Unsupported preferred language: start in German, fallback sentence in that language.
 	s = Instructions(ctxFor(scenarios.KindReminder, "pl"), now)
 	if !strings.Contains(s, "Beginne das Gespräch auf Deutsch.") || !strings.Contains(s, "Gabinet lekarski") {
 		t.Error("polish patient: must start in German with the Polish fallback sentence")
+	}
+}
+
+func TestIdentityDoubt(t *testing.T) {
+	now := time.Now()
+	st := &session{}
+	if st.identityDoubt("", now) == "" {
+		t.Error("empty confirming words must be refused")
+	}
+	if st.identityDoubt("Нет", now) == "" || st.identityDoubt("Nein, falsch verbunden", now) == "" {
+		t.Error("negative confirming words must be refused")
+	}
+	if st.identityDoubt("Да, это я", now) != "" || st.identityDoubt("Ja, am Apparat", now) != "" || st.identityDoubt("Evet", now) != "" {
+		t.Error("clear yes must pass")
+	}
+	// The model says "yes", the transcription of the latest answer says "No".
+	st.transcript = []tasks.TranscriptLine{{Role: "assistant", Text: "Spreche ich mit Max?", At: now.Add(-5 * time.Second)}, {Role: "patient", Text: "No.", At: now.Add(-1 * time.Second)}}
+	if st.identityDoubt("Да", now) == "" {
+		t.Error("transcribed 'No' must block the confirmation")
+	}
+	// After a refusal only newer answers count.
+	st.identityRefusedAt = now
+	if st.identityDoubt("Да", now.Add(3*time.Second)) != "" {
+		t.Error("an old 'No' must not block the re-confirmation")
+	}
+	// Old answers (more than 20 s) are ignored.
+	st = &session{transcript: []tasks.TranscriptLine{{Role: "patient", Text: "nein", At: now.Add(-time.Minute)}}}
+	if st.identityDoubt("ja", now) != "" {
+		t.Error("an answer from a minute ago must not count")
 	}
 }

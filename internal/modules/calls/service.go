@@ -189,8 +189,10 @@ func (s *Service) HandleOpenAIWebhook(webhookID string, ev openai.WebhookEvent) 
 		ToolChoice:   "auto",
 	}
 	if s.cfg.TranscriptionModel != "" {
-		// No fixed language: calls run in German, English, Russian or Turkish.
-		cfg.Audio.Input = &openai.AudioInput{Transcription: &openai.Transcription{Model: s.cfg.TranscriptionModel}}
+		// The language the call starts in: a fixed language transcribes far
+		// better than auto-detection (which heard "No" for "Да" and Arabic
+		// for Russian in a test call).
+		cfg.Audio.Input = &openai.AudioInput{Transcription: &openai.Transcription{Model: s.cfg.TranscriptionModel, Language: startLanguage(cc.Language)}}
 	}
 	if err == nil {
 		err = s.openai.Accept(ctx, in.CallID, cfg)
