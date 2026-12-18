@@ -397,6 +397,24 @@ func TestDialAllowlist(t *testing.T) {
 		t.Fatalf("list: %+v %v", list, err)
 	}
 
+	// A practice the operator trusts may call every one of its patients.
+	if _, err := tasks.SetTrustedDialing(ctx, w.admin, "praxis-test", true); err != nil {
+		t.Fatal(err)
+	}
+	if plan, got := begin("+491705550003"); plan == nil {
+		t.Fatalf("trusted practice: unlisted number not dialled: %+v", got)
+	}
+	if _, err := w.admin.Exec(ctx, "UPDATE call_tasks SET status = 'completed' WHERE status = 'in_progress'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tasks.SetTrustedDialing(ctx, w.admin, "praxis-test", false); err != nil {
+		t.Fatal(err)
+	}
+	// The api role cannot make its own practice trusted.
+	if _, err := w.engine.DB.Exec(ctx, "UPDATE tenants SET trusted_dialing = true"); err == nil {
+		t.Fatal("app_rw must not change trusted_dialing")
+	}
+
 	// Removed again: the next task for the same person is not dialled.
 	if ok, err := tasks.DisallowNumber(ctx, w.admin, w.engine.Keys, "+491705550002"); !ok || err != nil {
 		t.Fatalf("disallow: %v %v", ok, err)

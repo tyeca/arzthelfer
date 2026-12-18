@@ -107,18 +107,19 @@ func (e *Engine) Begin(ctx context.Context, tenantID, taskID string) (*DialPlan,
 		var (
 			status, patientID, scenarioID, consent, tz, tenantStatus string
 			attempts, maxAttempts                                    int
+			trusted                                                  bool
 			phoneEnc                                                 []byte
 			winStart, winEnd                                         time.Time
 		)
 		err := tx.QueryRow(ctx, `
 			SELECT t.status, t.attempts, t.max_attempts, t.patient_id, t.scenario_id,
-			       p.call_consent, p.phone_enc, te.timezone, te.call_window_start, te.call_window_end, te.status
+			       p.call_consent, p.phone_enc, te.timezone, te.call_window_start, te.call_window_end, te.status, te.trusted_dialing
 			FROM call_tasks t
 			JOIN patients p ON p.id = t.patient_id
 			JOIN tenants te ON te.id = t.tenant_id
 			WHERE t.id = $1
 			FOR UPDATE OF t`, taskID).
-			Scan(&status, &attempts, &maxAttempts, &patientID, &scenarioID, &consent, &phoneEnc, &tz, &winStart, &winEnd, &tenantStatus)
+			Scan(&status, &attempts, &maxAttempts, &patientID, &scenarioID, &consent, &phoneEnc, &tz, &winStart, &winEnd, &tenantStatus, &trusted)
 		if err != nil {
 			return err
 		}
@@ -155,7 +156,7 @@ func (e *Engine) Begin(ctx context.Context, tenantID, taskID string) (*DialPlan,
 		if err != nil {
 			return fmt.Errorf("decrypt phone: %w", err)
 		}
-		if ok, err := e.numberAllowed(ctx, tx, phone); err != nil {
+		if ok, err := e.numberAllowed(ctx, tx, phone, trusted); err != nil {
 			return err
 		} else if !ok {
 			return block(scenarios.OutcomeNumberNotAllowed)
