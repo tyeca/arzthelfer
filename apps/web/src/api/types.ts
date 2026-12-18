@@ -56,6 +56,14 @@ export interface ScenarioDefinition {
   handoff: string
   allowed_outcomes: string[]
   settings?: { retry_minutes?: number[] }
+  /** What the assistant says (German; spoken in the call language). The api returns the effective texts. */
+  script?: ScenarioScript
+}
+
+export interface ScenarioScript {
+  greeting: string
+  request: string
+  closing: string
 }
 
 export interface Scenario {
@@ -172,6 +180,8 @@ export interface ScenarioUpdate {
   active?: boolean
   max_attempts?: number
   retry_minutes?: number[]
+  /** An empty string restores the built-in wording. */
+  script?: Partial<ScenarioScript>
 }
 
 // Everything the panel needs from the backend. Implemented by HttpApi (real

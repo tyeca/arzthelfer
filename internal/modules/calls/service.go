@@ -189,7 +189,8 @@ func (s *Service) HandleOpenAIWebhook(webhookID string, ev openai.WebhookEvent) 
 		ToolChoice:   "auto",
 	}
 	if s.cfg.TranscriptionModel != "" {
-		cfg.Audio.Input = &openai.AudioInput{Transcription: &openai.Transcription{Model: s.cfg.TranscriptionModel, Language: "de"}}
+		// No fixed language: calls run in German, English, Russian or Turkish.
+		cfg.Audio.Input = &openai.AudioInput{Transcription: &openai.Transcription{Model: s.cfg.TranscriptionModel}}
 	}
 	if err == nil {
 		err = s.openai.Accept(ctx, in.CallID, cfg)

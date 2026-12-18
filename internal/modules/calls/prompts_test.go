@@ -108,3 +108,34 @@ func contains(list []string, s string) bool {
 	}
 	return false
 }
+
+func TestCustomScriptAndLanguages(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	c := ctxFor(scenarios.KindReminder, "ru")
+	c.Scenario.Definition.Script = scenarios.Script{
+		Greeting: "Hallo, hier spricht die KI-Assistenz {praxis}. Ist dort {patient}?",
+		Request:  "Morgen, {termin}, ist Ihr Termin. Passt das?",
+		Closing:  "Schönen Tag noch!",
+	}
+	s := Instructions(c, now)
+	for _, want := range []string{
+		"Hallo, hier spricht die KI-Assistenz der Hausarztpraxis Dr. Sommer. Ist dort Max Mustermann?",
+		"Morgen, Donnerstag, 17. Dezember um 10:30 Uhr, ist Ihr Termin. Passt das?",
+		"Schönen Tag noch!",
+		"Beginne das Gespräch auf Russisch.",
+		"Deutsch, Englisch, Russisch und Türkisch",
+		"summary im Werkzeug schreibst du immer auf Deutsch",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("instructions miss %q", want)
+		}
+	}
+	if strings.Contains(s, "{") {
+		t.Error("unfilled placeholder in instructions")
+	}
+	// Unsupported preferred language: start in German, fallback sentence in that language.
+	s = Instructions(ctxFor(scenarios.KindReminder, "pl"), now)
+	if !strings.Contains(s, "Beginne das Gespräch auf Deutsch.") || !strings.Contains(s, "Gabinet lekarski") {
+		t.Error("polish patient: must start in German with the Polish fallback sentence")
+	}
+}

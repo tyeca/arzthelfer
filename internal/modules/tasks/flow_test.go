@@ -431,3 +431,25 @@ func TestDialAllowlist(t *testing.T) {
 		t.Fatalf("removed number dialled: %v %v", plan, err)
 	}
 }
+
+func TestScenarioScriptUpdate(t *testing.T) {
+	w := setup(t)
+	ctx := context.Background()
+	repo := &scenarios.Repo{DB: w.engine.DB}
+	id := w.scen["reminder"]
+	g := "Hallo, hier ist die KI {praxis}. Ist dort {patient}?"
+	s, err := repo.Update(ctx, w.pr, id, scenarios.Patch{Script: &scenarios.ScriptPatch{Greeting: &g}}, "")
+	if err != nil || s.Definition.Script.Greeting != g || s.Definition.Script.Request != scenarios.DefaultScript(s.Kind).Request {
+		t.Fatalf("update: %+v %v", s.Definition.Script, err)
+	}
+	// Empty string restores the default wording.
+	empty := ""
+	s, err = repo.Update(ctx, w.pr, id, scenarios.Patch{Script: &scenarios.ScriptPatch{Greeting: &empty}}, "")
+	if err != nil || s.Definition.Script.Greeting != scenarios.DefaultScript(s.Kind).Greeting {
+		t.Fatalf("reset: %+v %v", s.Definition.Script, err)
+	}
+	bad := "Guten Tag, Ihre Praxis."
+	if _, err := repo.Update(ctx, w.pr, id, scenarios.Patch{Script: &scenarios.ScriptPatch{Greeting: &bad}}, ""); err == nil {
+		t.Fatal("a greeting without AI notice must be refused")
+	}
+}

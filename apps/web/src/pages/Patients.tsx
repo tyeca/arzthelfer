@@ -194,7 +194,7 @@ function PatientForm({ patient, onClose, onSaved }: { patient: Patient | null; o
             ))}
           </select>
           <span className="hint" id="patient-language-hint">
-            Der Assistent spricht derzeit nur Deutsch.
+            Der Assistent beginnt auf Deutsch, Englisch, Russisch oder Türkisch (sonst Deutsch) und wechselt, wenn die Person eine dieser Sprachen spricht.
           </span>
         </div>
         <label>

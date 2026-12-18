@@ -229,6 +229,12 @@ export class DemoApi implements Api {
         if (r.length < 1 || r.length > 10 || r.some((m) => m < 5 || m > 7 * 24 * 60)) throw new ApiError(422, 'invalid_retry_minutes', '')
         s.definition.settings = { ...s.definition.settings, retry_minutes: r }
       }
+      if (patch.script !== undefined) {
+        const g = patch.script.greeting
+        if (g && !/\b(ki|künstliche[nr]? intelligenz)\b/i.test(g)) throw new ApiError(422, 'script_needs_ai_notice', '')
+        const cur = s.definition.script ?? { greeting: '', request: '', closing: '' }
+        s.definition.script = { ...cur, ...patch.script }
+      }
       if (patch.active !== undefined) s.active = patch.active
       s.updated_at = this.now().toISOString()
       return s
