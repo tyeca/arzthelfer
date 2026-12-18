@@ -1,35 +1,32 @@
 import type { RouteObject } from 'react-router'
+import { RequireAuth } from './auth/RequireAuth'
 import { AppLayout } from './layout/AppLayout'
+import { Calls } from './pages/Calls'
 import { Dashboard } from './pages/Dashboard'
+import { Login } from './pages/Login'
 import { NotFound } from './pages/NotFound'
-import { Placeholder } from './pages/Placeholder'
-
-export interface NavItem {
-  path: string
-  label: string
-  description: string
-}
-
-// Sections of the practice panel (concept, chapter 7). The UI language is German.
-export const navItems: NavItem[] = [
-  { path: '/', label: 'Dashboard', description: 'Anrufe heute, geplante und fehlgeschlagene Anrufe, Fälle für das Team.' },
-  { path: '/patienten', label: 'Patienten', description: 'Patientinnen und Patienten mit Telefonnummer, Sprache und Einwilligung.' },
-  { path: '/aufgaben', label: 'Aufgaben', description: 'Anrufaufgaben anlegen, planen, abbrechen und Versuche einsehen.' },
-  { path: '/anrufe', label: 'Anrufe', description: 'Verlauf aller Anrufe mit Status, Ergebnis und Kurzfassung.' },
-  { path: '/szenarien', label: 'Szenarien', description: 'Gesprächsszenarien: Ziel, Begrüßung, Fragen und Übergabe an das Team.' },
-  { path: '/mitarbeiter', label: 'Mitarbeiter', description: 'Teammitglieder und Zugriffsrechte.' },
-  { path: '/einstellungen', label: 'Einstellungen', description: 'Praxisdaten, Zeitzone, Anrufzeiten und Wiederholungsregeln.' },
-]
+import { Patients } from './pages/Patients'
+import { Scenarios } from './pages/Scenarios'
+import { Settings } from './pages/Settings'
+import { Tasks } from './pages/Tasks'
 
 export const routes: RouteObject[] = [
+  { path: '/anmelden', element: <Login /> },
   {
     path: '/',
-    element: <AppLayout />,
+    element: (
+      <RequireAuth>
+        <AppLayout />
+      </RequireAuth>
+    ),
     children: [
       { index: true, element: <Dashboard /> },
-      ...navItems
-        .filter((n) => n.path !== '/')
-        .map((n) => ({ path: n.path.slice(1), element: <Placeholder title={n.label} description={n.description} /> })),
+      { path: 'aufgaben', element: <Tasks /> },
+      { path: 'anrufe', element: <Calls /> },
+      { path: 'anrufe/:id', element: <Calls /> },
+      { path: 'patienten', element: <Patients /> },
+      { path: 'szenarien', element: <Scenarios /> },
+      { path: 'einstellungen', element: <Settings /> },
       { path: '*', element: <NotFound /> },
     ],
   },
