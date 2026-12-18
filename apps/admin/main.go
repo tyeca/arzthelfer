@@ -2,13 +2,14 @@
 // It connects with MIGRATE_DATABASE_URL (schema owner), because creating a
 // practice is not something the running services may do.
 //
-//	admin create-tenant -slug praxis-mueller -name "Hausarztpraxis Dr. Müller"
+//	admin create-tenant -slug praxis-mueller -name "Hausarztpraxis Dr. Müller" [-trusted]
 //	admin create-user   -tenant praxis-mueller -email anna@example.de -name "Anna Schmidt" [-role staff]
 //	admin seed-demo     -email you@example.de [-test-phone +49170...] [-test-name "Max Muster"]
 //	admin add-tester    -slug test-dr-keller -practice "Praxis Dr. Keller (Test)" -email keller@example.de -name "Dr. Lena Keller" -phone +49170...
 //	admin allow-number  -phone +49170... -label "Tester Dr. Keller"
 //	admin disallow-number -phone +49170...
 //	admin list-allowed
+//	admin trust-practice -tenant praxis-test [-off]
 //
 // Passwords are generated and printed once; only an argon2id hash is stored.
 package main
@@ -43,7 +44,7 @@ func main() { app.Main("admin", run) }
 
 func run(ctx context.Context, a *app.App) error {
 	if len(os.Args) < 2 {
-		return errors.New("usage: admin create-tenant | create-user | seed-demo | add-tester | allow-number | disallow-number | list-allowed (see -h of each)")
+		return errors.New("usage: admin create-tenant | create-user | seed-demo | add-tester | allow-number | disallow-number | list-allowed | trust-practice (see -h of each)")
 	}
 	url := a.Env.RequiredSecret("MIGRATE_DATABASE_URL")
 	keys := fieldcrypto.FromEnv(a.Env)
@@ -62,6 +63,7 @@ func run(ctx context.Context, a *app.App) error {
 	case "create-tenant":
 		slug := fs.String("slug", "", "short id, e.g. praxis-mueller")
 		name := fs.String("name", "", "practice name as the assistant says it")
+		trusted := fs.Bool("trusted", false, "test phase: every patient of this practice may be called (your own test practice)")
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
@@ -72,7 +74,15 @@ func run(ctx context.Context, a *app.App) error {
 		if err := scenarios.EnsureDefaults(ctx, db, id); err != nil {
 			return err
 		}
+		if *trusted {
+			if _, err := tasks.SetTrustedDialing(ctx, db, *slug, true); err != nil {
+				return err
+			}
+		}
 		fmt.Printf("Praxis angelegt: %s (id %s)\n", *slug, id)
+		if *trusted {
+			fmt.Println("Testphase: alle Patienten dieser Praxis dürfen angerufen werden (Nummern in der Oberfläche anlegen).")
+		}
 		return nil
 
 	case "create-user":
@@ -147,6 +157,26 @@ func run(ctx context.Context, a *app.App) error {
 			return nil
 		}
 		fmt.Println("Nummer gesperrt.")
+		return nil
+
+	case "trust-practice":
+		slug := fs.String("tenant", "", "practice slug")
+		off := fs.Bool("off", false, "remove the trust again (only allowlisted numbers are called)")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		ok, err := tasks.SetTrustedDialing(ctx, db, *slug, !*off)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("practice %q not found", *slug)
+		}
+		if *off {
+			fmt.Println("Praxis wieder eingeschränkt: nur freigegebene Nummern werden angerufen.")
+		} else {
+			fmt.Println("Praxis vertrauenswürdig: alle ihre Patienten dürfen angerufen werden.")
+		}
 		return nil
 
 	case "list-allowed":

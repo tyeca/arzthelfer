@@ -260,6 +260,18 @@ sudo docker compose -f deploy/docker-compose.nginx.yml --env-file .env run --rm 
 
 Другие команды: `admin create-tenant -slug praxis-x -name "Praxis X"` и `admin create-user -tenant praxis-x -email ... -name ... [-role staff]`.
 
+### Своя тестовая практика: врачи как пациенты в панели
+
+Если вы хотите сами заводить врачей в панели (Patienten → Person anlegen) и ставить им звонки, создайте себе практику с флагом `-trusted`: всем её пациентам можно звонить без `allow-number`. Флаг ставит только оператор на сервере, сама панель его изменить не может.
+
+```bash
+C="sudo docker compose -f deploy/docker-compose.nginx.yml --env-file .env run --rm admin"
+$C create-tenant -slug praxis-test -name "Praxis Arzthelfer Test" -trusted
+$C create-user -tenant praxis-test -email ваша@почта.de -name "Ваше Имя"
+```
+
+Вводите в такой практике только номера людей, которые подписали согласие тестировщика. Снять флаг: `admin trust-practice -tenant praxis-test -off`.
+
 ### Врачи-тестировщики
 
 Каждый врач-тестировщик получает свою тестовую практику: вход в панель, стандартные сценарии и самого себя как единственного «пациента» со своим номером. Номер сразу попадает в список разрешённых, перезапуск не нужен. Перед этим врач подписывает согласие тестировщика: [docs/tester-einwilligung.md](docs/tester-einwilligung.md).

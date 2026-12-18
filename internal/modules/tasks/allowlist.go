@@ -26,12 +26,14 @@ func AllowlistIndex(keys *fieldcrypto.Keyring, phone string) []byte {
 // numberAllowed reports whether the platform may dial phone right now.
 // Only German numbers are ever dialled. While dialling is restricted (test
 // phase: RestrictDialing or a non-empty ALLOWED_NUMBERS), the number must be
-// in ALLOWED_NUMBERS or in the dial_allowlist table.
-func (e *Engine) numberAllowed(ctx context.Context, tx pgx.Tx, phone string) (bool, error) {
+// in ALLOWED_NUMBERS or in the dial_allowlist table, unless the operator
+// marked the practice as trusted (`admin trust-practice`): then every
+// patient of that practice may be called.
+func (e *Engine) numberAllowed(ctx context.Context, tx pgx.Tx, phone string, trustedPractice bool) (bool, error) {
 	if !patients.IsGermanE164(phone) {
 		return false, nil
 	}
-	if !e.Rules.RestrictDialing && len(e.Rules.AllowedNumbers) == 0 {
+	if trustedPractice || (!e.Rules.RestrictDialing && len(e.Rules.AllowedNumbers) == 0) {
 		return true, nil
 	}
 	if slices.Contains(e.Rules.AllowedNumbers, phone) {
@@ -91,4 +93,12 @@ func ListAllowed(ctx context.Context, owner *pgxpool.Pool) ([]AllowlistEntry, er
 		return nil, fmt.Errorf("list allowlist: %w", err)
 	}
 	return out, nil
+}
+
+// SetTrustedDialing marks a practice as trusted for test calls (owner
+// connection, admin tool): all its patients may be dialled while dialling is
+// restricted. Returns false if the practice does not exist.
+func SetTrustedDialing(ctx context.Context, owner *pgxpool.Pool, slug string, trusted bool) (bool, error) {
+	tag, err := owner.Exec(ctx, "UPDATE tenants SET trusted_dialing = $2 WHERE slug = $1", slug, trusted)
+	return tag.RowsAffected() > 0, err
 }
