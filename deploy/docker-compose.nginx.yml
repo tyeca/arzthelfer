@@ -8,7 +8,10 @@
 # published port: they are not reachable from the internet or the host.
 # HestiaCP templates for the host nginx: deploy/hestia/.
 #
-# Run from the repo root:  docker compose -f deploy/docker-compose.nginx.yml --env-file .env up -d --build
+# Run from the repo root (images come ready-made from GitHub, see .github/workflows/images.yml):
+#   docker compose -f deploy/docker-compose.nginx.yml --env-file .env pull
+#   docker compose -f deploy/docker-compose.nginx.yml --env-file .env up -d
+# Building on the server instead (needs ~3 GB free RAM and disk): add --build to "up".
 # Demo practice:           docker compose -f deploy/docker-compose.nginx.yml --env-file .env run --rm admin seed-demo -email you@example.de
 name: arzthelfer
 
@@ -69,6 +72,7 @@ services:
   migrate:
     <<: *go-service
     restart: "no"
+    image: ${IMAGE_REGISTRY:-ghcr.io/tyeca}/arzthelfer-migrate:${IMAGE_TAG:-latest}
     build: { context: .., dockerfile: deploy/Dockerfile, args: { APP: migrate } }
     command: ["up"]
     environment:
@@ -78,6 +82,7 @@ services:
 
   api:
     <<: *go-service
+    image: ${IMAGE_REGISTRY:-ghcr.io/tyeca}/arzthelfer-api:${IMAGE_TAG:-latest}
     build: { context: .., dockerfile: deploy/Dockerfile, args: { APP: api } }
     # Running calls get up to MAX_CALL_SECONDS + 30 s to finish on restart/update.
     stop_grace_period: 5m
@@ -94,6 +99,7 @@ services:
   # Places the calls of due tasks.
   worker:
     <<: *go-service
+    image: ${IMAGE_REGISTRY:-ghcr.io/tyeca}/arzthelfer-worker:${IMAGE_TAG:-latest}
     build: { context: .., dockerfile: deploy/Dockerfile, args: { APP: worker } }
     environment:
       DATABASE_URL: postgres://arzthelfer_app:${APP_DB_PASSWORD}@postgres:5432/arzthelfer?sslmode=disable
@@ -107,6 +113,7 @@ services:
   # Moves due tasks into the queue, recovers stuck ones.
   scheduler:
     <<: *go-service
+    image: ${IMAGE_REGISTRY:-ghcr.io/tyeca}/arzthelfer-scheduler:${IMAGE_TAG:-latest}
     build: { context: .., dockerfile: deploy/Dockerfile, args: { APP: scheduler } }
     environment:
       DATABASE_URL: postgres://arzthelfer_scheduler:${SCHEDULER_DB_PASSWORD}@postgres:5432/arzthelfer?sslmode=disable
@@ -116,6 +123,7 @@ services:
       redis: { condition: service_healthy }
 
   web:
+    image: ${IMAGE_REGISTRY:-ghcr.io/tyeca}/arzthelfer-web:${IMAGE_TAG:-latest}
     build:
       context: ..
       dockerfile: deploy/Dockerfile.web
@@ -142,6 +150,7 @@ services:
     <<: *go-service
     restart: "no"
     profiles: [tools]
+    image: ${IMAGE_REGISTRY:-ghcr.io/tyeca}/arzthelfer-admin:${IMAGE_TAG:-latest}
     build: { context: .., dockerfile: deploy/Dockerfile, args: { APP: admin } }
     environment:
       MIGRATE_DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/arzthelfer?sslmode=disable
@@ -149,6 +158,7 @@ services:
       migrate: { condition: service_completed_successfully }
 
   site:
+    image: ${IMAGE_REGISTRY:-ghcr.io/tyeca}/arzthelfer-site:${IMAGE_TAG:-latest}
     build:
       context: ..
       dockerfile: deploy/Dockerfile.site
@@ -169,6 +179,7 @@ services:
     networks: [edge]
 
   booking:
+    image: ${IMAGE_REGISTRY:-ghcr.io/tyeca}/arzthelfer-booking:${IMAGE_TAG:-latest}
     build:
       context: ..
       dockerfile: deploy/Dockerfile

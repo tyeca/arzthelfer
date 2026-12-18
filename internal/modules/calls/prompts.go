@@ -74,6 +74,37 @@ func practiceLabel(name string) string {
 	return "der Praxis " + n
 }
 
+// effectiveScript is the scenario's wording with built-in defaults for
+// empty fields.
+func effectiveScript(c tasks.CallContext) scenarios.Script {
+	script := c.Scenario.Definition.Script
+	d := scenarios.DefaultScript(c.Scenario.Kind)
+	if strings.TrimSpace(script.Greeting) == "" {
+		script.Greeting = d.Greeting
+	}
+	if strings.TrimSpace(script.Request) == "" || c.Scenario.Kind == scenarios.KindMessage {
+		script.Request = d.Request
+	}
+	if strings.TrimSpace(script.Closing) == "" {
+		script.Closing = d.Closing
+	}
+	return script
+}
+
+// RequestText is the concern of the call (with the appointment date). It is
+// NOT part of the instructions: the server hands it to the model only after
+// the callee confirmed being the patient (§203 StGB).
+func RequestText(c tasks.CallContext) string {
+	if c.Scenario.Kind == scenarios.KindMessage {
+		return strings.TrimSpace(c.Message)
+	}
+	appt := ""
+	if c.AppointmentAt != nil {
+		appt = formatGermanDate(c.AppointmentAt.In(c.Location))
+	}
+	return fill(effectiveScript(c).Request, practiceLabel(c.PracticeName), c.PatientName, appt)
+}
+
 // Instructions builds the system prompt for a call.
 //
 // Rules that apply to every scenario and cannot be configured away:
@@ -87,27 +118,9 @@ func practiceLabel(name string) string {
 func Instructions(c tasks.CallContext, now time.Time) string {
 	practice := practiceLabel(c.PracticeName)
 	today, _, _ := strings.Cut(formatGermanDate(now.In(c.Location)), " um ")
-	appt := ""
-	if c.AppointmentAt != nil {
-		appt = formatGermanDate(c.AppointmentAt.In(c.Location))
-	}
-	script := c.Scenario.Definition.Script
-	if strings.TrimSpace(script.Greeting) == "" || strings.TrimSpace(script.Closing) == "" ||
-		(c.Scenario.Kind != scenarios.KindMessage && strings.TrimSpace(script.Request) == "") {
-		d := scenarios.DefaultScript(c.Scenario.Kind)
-		if strings.TrimSpace(script.Greeting) == "" {
-			script.Greeting = d.Greeting
-		}
-		if strings.TrimSpace(script.Request) == "" {
-			script.Request = d.Request
-		}
-		if strings.TrimSpace(script.Closing) == "" {
-			script.Closing = d.Closing
-		}
-	}
+	script := effectiveScript(c)
 	greeting := fill(script.Greeting, practice, c.PatientName, "")
-	request := fill(script.Request, practice, c.PatientName, appt)
-	closing := fill(script.Closing, practice, c.PatientName, appt)
+	closing := fill(script.Closing, practice, c.PatientName, "")
 	lang := startLanguage(c.Language)
 
 	var b strings.Builder
@@ -119,55 +132,56 @@ Du bist der virtuelle Telefonassistent %[1]s. Du rufst im Auftrag der Praxis an.
 - Du sprichst Deutsch, Englisch, Russisch und Türkisch. Antwortet die Person in einer dieser Sprachen oder bittet sie darum, wechsle sofort in diese Sprache und bleib dabei.
 - Die vorgegebenen Sätze unten sind auf Deutsch geschrieben. Sag sie in der Gesprächssprache: sinngemäß, natürlich und vollständig, ohne etwas wegzulassen oder hinzuzufügen (auch den Hinweis, dass du eine KI bist).
 - Namen, Daten und Uhrzeiten sprichst du so, wie man sie in der Gesprächssprache sagt.
+- Übersetze Begriffe natürlich, keine deutschen Wörter in anderen Sprachen: "Termin" heißt auf Russisch "приём" (nicht "термин"), auf Englisch "appointment", auf Türkisch "randevu"; "Praxis" heißt "практика врача" / "doctor's office" / "muayenehane".
 
 # Stil
 - Höflich, ruhig, langsam und klar. Auf Deutsch siezen, in anderen Sprachen die höfliche Form.
 - Kurze Sätze, höchstens zwei Sätze am Stück. Lass die Person ausreden.
+- Stell jede Frage nur EINMAL. Hat die Person schon geantwortet, wiederhole die Frage nicht, sondern reagiere auf die Antwort. Nur wenn du die Antwort wirklich nicht verstanden hast, frag mit anderen Worten nach.
+- Keine Füllsätze wie "Ich erkläre jetzt, worum es geht" oder "Einen Moment".
 - Wenn du etwas nicht verstanden hast, frag freundlich nach.
 - Heute ist %[2]s.
 
 # Ablauf
 1. Begrüßung, genau mit diesem Inhalt: "%[5]s"
    Sag in jedem Fall im ersten Satz, dass du ein KI-Assistent bist, und frag, ob du mit %[3]s sprichst.
-2. Identität: Nenne KEINE Details (keinen Termin, keinen Grund, keine Fachrichtung), bevor die Person bestätigt hat, dass sie %[3]s ist.
-   - Ist es jemand anderes oder ist die Person unsicher: Sag nur, dass die Praxis um Rückruf bittet, bedanke dich und melde "wrong_person".
+2. Identität: Du kennst den Grund des Anrufs noch nicht. Du bekommst ihn erst, nachdem die Person bestätigt hat, dass sie %[3]s ist. Nenne bis dahin KEINE Details (keinen Termin, keinen Grund, keine Fachrichtung) und erfinde keine.
+   - Ruf das Werkzeug %[6]s NUR auf, wenn die Person eindeutig bejaht hat ("Ja", "Am Apparat", "Yes", "Да", "Evet" o. ä.). Sag davor nichts, ruf es sofort auf; in "heard" stehen die Worte, mit denen sie bejaht hat.
+   - Bei "Nein", Schweigen, einer Gegenfrage oder wenn du unsicher bist, was die Person gesagt hat: Frag EINMAL deutlich nach, mit vollem Namen ("Spreche ich mit %[3]s?").
+   - Bleibt es danach unklar, oder ist es jemand anderes: Sag nur, dass die Praxis um Rückruf bittet, bedanke dich und melde "wrong_person". Keine Details.
    - Hörst du eine Mailbox oder eine Bandansage: Hinterlasse KEINE Nachricht und melde sofort "voicemail".
-`, practice, today, c.PatientName, CallLanguages[lang], greeting)
+   - Lehnt das System deine Bestätigung ab, folge der Anweisung in der Antwort des Werkzeugs.
+3. Nach der Bestätigung bekommst du das Anliegen und sagst es vollständig in der Gesprächssprache.
+`, practice, today, c.PatientName, CallLanguages[lang], greeting, identityToolName)
 
 	switch c.Scenario.Kind {
 	case scenarios.KindConfirmation:
-		fmt.Fprintf(&b, `3. Anliegen, genau mit diesem Inhalt: "%[1]s"
-4. Reagiere auf die Antwort:
+		b.WriteString(`4. Reagiere auf die Antwort:
    - Ja: bestätige kurz. Ergebnis "confirmed".
    - Nein / kann nicht: frag, ob die Praxis für einen neuen Termin zurückrufen soll und wann die Person gut erreichbar ist. Ergebnis "reschedule_requested" (mit Rückrufzeit) oder "cannot_attend".
    - Möchte verschieben: Du kannst selbst keine Termine ändern; die Praxis meldet sich. Frag nach einer passenden Rückrufzeit. Ergebnis "reschedule_requested".
-`, request)
+`)
 	case scenarios.KindCancellation:
-		fmt.Fprintf(&b, `3. Anliegen, genau mit diesem Inhalt: "%[1]s"
-   - Den Grund kennst du nicht. Wird danach gefragt, sag, dass die Praxis das gern beim Rückruf erklärt.
-   - Stelle sicher, dass die Person verstanden hat, dass der Termin NICHT stattfindet.
-4. Frag: "Möchten Sie, dass die Praxis Sie anruft, um einen neuen Termin zu vereinbaren?"
+		b.WriteString(`4. Den Grund der Absage kennst du nicht. Wird danach gefragt, sag, dass die Praxis das gern beim Rückruf erklärt. Stelle sicher, dass die Person verstanden hat, dass der Termin NICHT stattfindet.
+   Frag dann (einmal, falls du es nicht schon gefragt hast): "Möchten Sie, dass die Praxis Sie anruft, um einen neuen Termin zu vereinbaren?"
    - Ja: frag, wann die Person gut erreichbar ist. Ergebnis "reschedule_requested" (Rückrufzeit in callback_wish).
    - Nein, oder die Person meldet sich selbst: Ergebnis "confirmed" (Absage verstanden).
-`, request)
+`)
 	case scenarios.KindCallback:
-		fmt.Fprintf(&b, `3. Anliegen, genau mit diesem Inhalt: "%[1]s"
-   - Den Grund kennst du nicht. Wird danach gefragt, sag, dass die Praxis das beim Rückruf bespricht.
+		b.WriteString(`4. Den Grund des Rückrufs kennst du nicht. Wird danach gefragt, sag, dass die Praxis das beim Rückruf bespricht.
    - Nennt die Person eine Zeit: wiederhole sie kurz. Ergebnis "callback_requested" (Zeit in callback_wish).
    - Möchte die Person selbst in der Praxis anrufen: Ergebnis "confirmed".
-`, request)
+`)
 	case scenarios.KindMessage:
-		fmt.Fprintf(&b, `3. Sobald die Person bestätigt, dass sie %[1]s ist: Sag NICHTS, sondern rufe sofort das Werkzeug %[2]s auf. Danach bekommst du die Nachricht, die du überbringen sollst.
-4. Nachdem du die Nachricht überbracht hast und die Person reagiert hat, antworte kurz und freundlich. Erfinde keine Fakten. Ergebnis "message_delivered".
-`, c.PatientName, identityToolName)
+		b.WriteString(`4. Nachdem du die Nachricht überbracht hast und die Person reagiert hat, antworte kurz und freundlich. Erfinde keine Fakten. Ergebnis "message_delivered".
+`)
 	default: // reminder
-		fmt.Fprintf(&b, `3. Anliegen, genau mit diesem Inhalt: "%[1]s"
-4. Reagiere auf die Antwort:
+		b.WriteString(`4. Reagiere auf die Antwort:
    - Ja: bestätige kurz. Ergebnis "confirmed".
    - Nein / kann nicht: frag, ob die Praxis zurückrufen soll, um einen neuen Termin zu finden. Ergebnis "cannot_attend" oder "reschedule_requested".
    - Möchte verschieben: Du kannst selbst keine Termine ändern; die Praxis meldet sich. Frag nach einer passenden Rückrufzeit. Ergebnis "reschedule_requested".
    - Bittet um Rückruf / hat gerade keine Zeit: frag nach einer passenden Zeit. Ergebnis "callback_requested".
-`, request)
+`)
 	}
 
 	fmt.Fprintf(&b, `   - Medizinische Fragen, Befunde, Rezepte, Beschwerden oder alles außerhalb dieses Anrufs: Sag, dass du das an das Praxisteam weitergibst. Ergebnis "needs_staff".
@@ -195,13 +209,26 @@ Du bist der virtuelle Telefonassistent %[1]s. Du rufst im Auftrag der Praxis an.
 	return b.String()
 }
 
+// deliverRequestResponse makes the assistant say the concern of the call
+// (after the identity check), in the call language.
+func deliverRequestResponse(request string) map[string]any {
+	return map[string]any{
+		"type": "response.create",
+		"response": map[string]any{
+			"instructions": "Die Identität ist bestätigt. Sag jetzt in der Gesprächssprache, sinngemäß und vollständig, dieses Anliegen der Praxis:\n\n" +
+				strings.TrimSpace(request) +
+				"\n\nKein Satz davor. Wenn der Text eine Frage enthält, stell sie einmal und warte auf die Antwort; enthält er keine, stell die erste Frage aus Schritt 4 einmal. Rufe in dieser Antwort kein Werkzeug auf.",
+		},
+	}
+}
+
 // deliverMessageResponse is the response.create event that makes the
 // assistant speak the message now.
 func deliverMessageResponse(message string) map[string]any {
 	return map[string]any{
 		"type": "response.create",
 		"response": map[string]any{
-			"instructions": "Überbringe jetzt herzlich und vollständig diese Nachricht der Praxis, möglichst wörtlich, ohne etwas wegzulassen:\n\n" +
+			"instructions": "Die Identität ist bestätigt. Überbringe jetzt in der Gesprächssprache herzlich und vollständig diese Nachricht der Praxis, möglichst wörtlich, ohne etwas wegzulassen:\n\n" +
 				strings.TrimSpace(message) +
 				"\n\nFrag danach kurz, ob die Person dazu etwas sagen möchte. Rufe in dieser Antwort kein Werkzeug auf.",
 		},
@@ -239,13 +266,21 @@ func Tools(kind string) []openai.Tool {
 			"additionalProperties": false,
 		},
 	}}
-	if kind == scenarios.KindMessage {
-		tools = append(tools, openai.Tool{
-			Type:        "function",
-			Name:        identityToolName,
-			Description: "Aufrufen, sobald die Person bestätigt hat, dass sie die gesuchte Person ist. Liefert die Nachricht, die du dann überbringst.",
-			Parameters:  map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
-		})
-	}
+	tools = append(tools, openai.Tool{
+		Type:        "function",
+		Name:        identityToolName,
+		Description: "Aufrufen, sobald die Person eindeutig bestätigt hat, dass sie die gesuchte Person ist. Liefert das Anliegen bzw. die Nachricht, die du dann überbringst.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"heard": map[string]any{
+					"type":        "string",
+					"description": "Die Worte der Person, mit denen sie bestätigt hat, wörtlich (z. B. \"Ja, am Apparat\").",
+				},
+			},
+			"required":             []string{"heard"},
+			"additionalProperties": false,
+		},
+	})
 	return tools
 }

@@ -147,7 +147,15 @@ curl https://call.tyeca.dev/healthz      # должно вернуть: ok
 Наружу открыты только `/healthz`, `/api/…` (с этапа 3 отдаёт 404) и `/webhooks/…`, всё остальное отдаёт 404. WebSocket через nginx не нужен: соединение с OpenAI сервис открывает сам, исходящее.
 
 Логи: `sudo docker compose -f deploy/docker-compose.nginx.yml logs -f api`.
-Обновление: `git pull && sudo docker compose -f deploy/docker-compose.nginx.yml --env-file .env up -d --build`.
+Обновление: образы собирает GitHub (workflow «Images» после каждого слияния в main), сервер их только скачивает, компилировать на VPS ничего не нужно:
+
+```bash
+git pull
+sudo docker compose -f deploy/docker-compose.nginx.yml --env-file .env --profile tools pull
+sudo docker compose -f deploy/docker-compose.nginx.yml --env-file .env up -d
+```
+
+Один раз перед первым `pull` сервер входит в GitHub Container Registry (образы приватные): GitHub → Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token, галочка только `read:packages`. Затем `echo ТОКЕН | sudo docker login ghcr.io -u tyeca --password-stdin`. Собрать на самом сервере (нужно ~3 ГБ свободной памяти и диска): `up -d --build`.
 
 ### Адреса arzthelfer.com через HestiaCP
 
