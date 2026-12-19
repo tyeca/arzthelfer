@@ -147,6 +147,8 @@ curl https://call.tyeca.dev/healthz      # должно вернуть: ok
 Наружу открыты только `/healthz`, `/api/…` (с этапа 3 отдаёт 404) и `/webhooks/…`, всё остальное отдаёт 404. WebSocket через nginx не нужен: соединение с OpenAI сервис открывает сам, исходящее.
 
 Логи: `sudo docker compose -f deploy/docker-compose.nginx.yml logs -f api`.
+**Автообновление (рекомендуется).** Один раз на сервере: `cd /opt/arzthelfer && git pull && sudo bash deploy/autoupdate/install.sh`. После этого сервер каждые 5 минут сам проверяет `main` на GitHub и при новом коммите пересобирает образы по одному и перезапускает сервисы (`.env` не трогается, миграции применяются сами). Заходить на сервер для обновлений больше не нужно. Журнал: `journalctl -u arzthelfer-update -n 100`. Выключить: `systemctl disable --now arzthelfer-update.timer`.
+
 Обновление: образы собирает GitHub (workflow «Images» после каждого слияния в main), сервер их только скачивает, компилировать на VPS ничего не нужно:
 
 ```bash
