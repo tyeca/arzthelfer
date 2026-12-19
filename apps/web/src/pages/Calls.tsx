@@ -68,7 +68,7 @@ export function Calls() {
                       <look.Icon size={16} />
                     </span>
                     <span className="call-item-main">
-                      <strong>{c.patient.full_name}</strong>
+                      <strong translate="no">{c.patient.full_name}</strong>
                       <span className="call-item-sub">
                         {c.scenario.name} · {isRunning(c) ? <span className="pulse">{look.label}</span> : look.label}
                       </span>
@@ -144,7 +144,7 @@ function Conversation({ call }: { call: CallDetail }) {
         </span>
         <span>
           <i className="lg-patient" />
-          {call.patient.full_name}
+          <span translate="no">{call.patient.full_name}</span>
         </span>
         <span>Keine Tonaufnahme gespeichert, nur der Textverlauf (DSGVO).</span>
       </div>
@@ -156,7 +156,10 @@ function Conversation({ call }: { call: CallDetail }) {
           {running ? 'Das Gespräch läuft. Der Verlauf erscheint nach dem Ende.' : 'Niemand hat abgenommen, daher gibt es keinen Verlauf.'}
         </p>
       ) : (
-        <ol className="chat" aria-label="Gesprächsverlauf">
+        // translate="no": the transcript is already in the call's language.
+        // A browser translating the (German) page would garble it into
+        // repeated syllables ("будетдетдедома") and translate names.
+        <ol className="chat" aria-label="Gesprächsverlauf" translate="no">
           {lines.map((l, i) => (
             <li key={i} className={`msg ${l.role}`}>
               {l.role === 'assistant' ? <Avatar name="KI" bot small /> : <Avatar name={call.patient.full_name} small />}
@@ -193,7 +196,7 @@ function Analysis({ call }: { call: CallDetail }) {
           <div className="party right">
             <Avatar name={call.patient.full_name} small />
             <span className="party-text">
-              <strong>{call.patient.full_name}</strong>
+              <strong translate="no">{call.patient.full_name}</strong>
               <span>Angerufen</span>
             </span>
           </div>
